@@ -169,18 +169,12 @@ neoForge {
         client {
             client()
             // Comma-separated list of namespaces to load gametests from. Empty = all namespaces.
-
-            gameDirectory = project.file('runs/client')
-
             systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
         }
 
         server {
             server()
             programArgument '--nogui'
-
-            gameDirectory = project.file('runs/server')
-
             systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
         }
 
@@ -189,9 +183,6 @@ neoForge {
         // The gametest system is also enabled by default for other run configs under the /test command.
         gameTestServer {
             type = "gameTestServer"
-
-            gameDirectory = project.file('runs/server')
-
             systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
         }
 
@@ -200,14 +191,12 @@ neoForge {
             // example of overriding the workingDirectory set in configureEach above, uncomment if you want to use it
             // gameDirectory = project.file('run-data')
 
-            gameDirectory = project.file('runs/data')
-
             // Specify the modid for data generation, where to output the resulting resource, and where to look for existing resources.
             programArguments.addAll '--mod', project.mod_id, '--all', '--output', file('src/generated/resources/').getAbsolutePath(), '--existing', file('src/main/resources/').getAbsolutePath()
         }
 
         // applies to all the run configs above
-        configureEach { run ->
+        configureEach {
             // Recommended logging data for a userdev environment
             // The markers can be added/remove as needed separated by commas.
             // "SCAN": For mods scan.
@@ -219,15 +208,6 @@ neoForge {
             // You can set various levels here.
             // Please read: https://stackoverflow.com/questions/2031163/when-to-use-the-different-log-levels
             logLevel = org.slf4j.event.Level.DEBUG
-
-            // Some mods (e.g. Create: Numismatics, in NumismaticsImpl#restoreLoggers) re-read the
-            // log4j config on startup in dev environments and pass the system property straight to
-            // URI.create. ModDevGradle points log4j at a raw Windows path, whose backslashes are not
-            // legal in a URI, so hand it a proper file: URI instead.
-            def log4jConfig = project.layout.buildDirectory.file("moddev/${run.name}Log4j2.xml").get().asFile
-            def log4jConfigUri = log4jConfig.toURI().toString()
-            systemProperty 'log4j.configurationFile', log4jConfigUri
-            systemProperty 'log4j2.configurationFile', log4jConfigUri
         }
     }
 
@@ -327,17 +307,9 @@ dependencies {
     compileOnly "maven.modrinth:CwZ8q37q:GBQG9g6R" // AeroClaims
     runtimeOnly "maven.modrinth:CwZ8q37q:GBQG9g6R"
 
-    compileOnly("io.wispforest:owo-lib-neoforge:${project.owo_version}")
-    jarJar("io.wispforest:owo-lib-neoforge:${project.owo_version}")
-    interfaceInjectionData("io.wispforest:owo-lib-neoforge:${project.owo_version}")
-
-    clientAdditionalRuntimeClasspath(
-            "io.wispforest:owo-lib-neoforge:${project.owo_version}"
-    )
-
-    annotationProcessor(
-            "io.wispforest:owo-lib-neoforge:${project.owo_version}"
-    )
+    implementation "io.wispforest:owo-lib-neoforge:${project.owo_version}"
+    interfaceInjectionData "io.wispforest:owo-lib-neoforge:${project.owo_version}"
+    annotationProcessor implementation("io.wispforest:owo-lib-neoforge:${project.owo_version}")
 }
 // This block of code expands all declared replace properties in the specified resource targets.
 // A missing property will result in an error. Properties are expanded using ${} Groovy notation.
@@ -388,4 +360,3 @@ idea {
         downloadJavadoc = true
     }
 }
-
