@@ -50,12 +50,11 @@ Server side mod for finding sable contraptions
 '''
 
 # The [[mixins]] block allows you to declare your mixin config to FML so that it gets loaded.
+# Do NOT gate this on owo: the config also contains server-side mixins that must load when owo is
+# absent. The owo patch itself lives in this config's "client" list, so it is never applied on a
+# dedicated server.
 [[mixins]]
 config="${mod_id}.mixins.json"
-requiredMods=["owo"]
-
-# This mixin config patches owo so its channels become optional. It is only loaded when owo is
-# present (the client), keeping owo out of the dedicated server's requirements.
 
 # The [[accessTransformers]] block allows you to declare where your AT file is.
 # If this block is omitted, a fallback attempt will be made to load an AT from META-INF/accesstransformer.cfg
@@ -99,6 +98,6 @@ requiredMods=["owo"]
 [[dependencies.${mod_id}]]
     modId="owo"
     type="required"
-    versionRange="[0.12.15.1-beta.6+1.21,)"
+    versionRange="*"
     ordering="BEFORE"
     side="CLIENT"

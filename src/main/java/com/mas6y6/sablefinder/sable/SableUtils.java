@@ -9,6 +9,7 @@ import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import dev.ryanhcode.sable.sublevel.storage.HoldingSubLevel;
+import dev.ryanhcode.sable.sublevel.storage.SubLevelOccupancySavedData;
 import dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason;
 import dev.ryanhcode.sable.sublevel.storage.holding.GlobalSavedSubLevelPointer;
 import dev.ryanhcode.sable.sublevel.storage.holding.SavedSubLevelPointer;
@@ -351,6 +352,9 @@ public class SableUtils {
     ) {}
 
     public static boolean deleteContraption(@NotNull MinecraftServer server, @NotNull UUID uuid, Optional<ServerPlayer> player) {
+        // Search every level for a loaded or held contraption before falling back to storage.
+        // Checking each container's storage in the same pass could delete a stale stored copy
+        // while the contraption is still loaded in another level.
         for (final ServerLevel level : server.getAllLevels()) {
             final ServerSubLevelContainer container = ServerSubLevelContainer.getContainer(level);
 
@@ -358,7 +362,22 @@ public class SableUtils {
                 continue;
             }
 
-            if (deleteFromContainer(container, uuid, player)) {
+            if (deleteLoadedContraption(container, uuid, player)) {
+                cachedContraptionUuidsAt = 0L;
+                return true;
+            }
+        }
+
+        // Nothing was loaded, so look through each level's storage and delete the stored data.
+        for (final ServerLevel level : server.getAllLevels()) {
+            final ServerSubLevelContainer container = ServerSubLevelContainer.getContainer(level);
+
+            if (container == null) {
+                continue;
+            }
+
+            if (deleteStoredContraption(container, uuid, player)) {
+                cachedContraptionUuidsAt = 0L;
                 return true;
             }
         }
@@ -368,44 +387,102 @@ public class SableUtils {
         return false;
     }
 
-    private static boolean deleteFromContainer(@NotNull ServerSubLevelContainer container, @NotNull UUID uuid, Optional<ServerPlayer> player) {
-        SubLevel subLevel = container.getSubLevel(uuid);
+    private static boolean deleteLoadedContraption(@NotNull ServerSubLevelContainer container, @NotNull UUID uuid, Optional<ServerPlayer> player) {
+        final SubLevelHoldingChunkMap holdingChunkMap = container.getHoldingChunkMap();
+
+        final SubLevel subLevel = container.getSubLevel(uuid);
         if (subLevel != null) {
+            final GlobalSavedSubLevelPointer pointer = subLevel instanceof ServerSubLevel serverSubLevel
+                    ? serverSubLevel.getLastSerializationPointer()
+                    : null;
+
             container.removeSubLevel(subLevel, SubLevelRemovalReason.REMOVED);
+            // Sable only queues the storage removal for the next autosave. Clear it right away
+            // so a follow-up scan cannot find the contraption again, and drop the queued entry
+            // so it cannot clear a reused pointer later.
+            unqueueDeletion(holdingChunkMap, pointer);
+            // queueDeletion may have loaded the holding chunk and re-registered an in-memory
+            // copy of the sub-level; drop it so scans cannot surface the deleted contraption.
+            removeHoldingSubLevel(holdingChunkMap, uuid);
+            deleteStoredSubLevels(holdingChunkMap, uuid, pointer, player);
             return true;
         }
 
-        final SubLevelHoldingChunkMap holdingChunkMap = container.getHoldingChunkMap();
-
         final HoldingSubLevel holdingSubLevel = holdingChunkMap.getHoldingSubLevel(uuid);
-
-        GlobalSavedSubLevelPointer pointer = null;
-        if (holdingSubLevel != null && holdingSubLevel.pointer() != null) {
-            pointer = holdingSubLevel.pointer();
-        }
-        if (pointer == null) {
-            pointer = findSubLevelPointer(container, uuid, player);
-        }
-
-        if (pointer == null) {
+        if (holdingSubLevel == null) {
             return false;
         }
 
-        if (holdingSubLevel != null) {
-            holdingChunkMap.snatchAndLoad(pointer, uuid);
+        final GlobalSavedSubLevelPointer pointer = holdingSubLevel.pointer();
 
-            subLevel = container.getSubLevel(uuid);
-            if (subLevel != null) {
-                container.removeSubLevel(subLevel, SubLevelRemovalReason.REMOVED);
-                return true;
+        // Sable has no public API to drop an in-memory holding sub-level. Remove it from the
+        // holding structures directly; this also covers holding sub-levels that were never
+        // persisted and therefore have no storage pointer at all.
+        if (!removeHoldingSubLevel(holdingChunkMap, uuid)) {
+            if (pointer == null) {
+                SableFinder.LOGGER.warn("Contraption {} is held in memory but could not be removed because it has no storage pointer", uuid);
+                report(player, "sablefinder.message.error.title",
+                        Component.translatable("sablefinder.message.delete.failed"));
+                return false;
             }
 
-            SableFinder.LOGGER.warn("Contraption {} could not be loaded for deletion; removing it directly from storage", uuid);
-            report(player, Component.translatable("sablefinder.message.delete.load_fallback", uuid.toString()));
+            // Fall back to Sable's own loading path if the in-memory structures changed.
+            holdingChunkMap.snatchAndLoad(pointer, uuid);
+
+            final SubLevel loaded = container.getSubLevel(uuid);
+            if (loaded != null) {
+                container.removeSubLevel(loaded, SubLevelRemovalReason.REMOVED);
+                unqueueDeletion(holdingChunkMap, pointer);
+            }
         }
 
-        deleteStoredSubLevel(holdingChunkMap, pointer, uuid, player);
+        // Unloaded contraptions keep their plot marked as occupied, so free it explicitly.
+        clearPlotOccupancy(container, holdingSubLevel.data());
+        deleteStoredSubLevels(holdingChunkMap, uuid, pointer, player);
         return true;
+    }
+
+    private static boolean deleteStoredContraption(@NotNull ServerSubLevelContainer container, @NotNull UUID uuid, Optional<ServerPlayer> player) {
+        final SubLevelHoldingChunkMap holdingChunkMap = container.getHoldingChunkMap();
+
+        // Never touch the stored copy while a live or held copy still exists; the first pass
+        // handles those so we cannot free a plot that is still in use.
+        if (container.getSubLevel(uuid) != null || holdingChunkMap.getHoldingSubLevel(uuid) != null) {
+            return false;
+        }
+
+        final List<GlobalSavedSubLevelPointer> pointers = new ArrayList<>();
+
+        forEachStoredSubLevel(holdingChunkMap.getStorage(), (chunkPos, pointer, data) -> {
+            if (uuid.equals(data.uuid())) {
+                pointers.add(new GlobalSavedSubLevelPointer(chunkPos, pointer.storageIndex(), pointer.subLevelIndex()));
+                clearPlotOccupancy(container, data);
+            }
+            return true;
+        }, player);
+
+        boolean deleted = false;
+        for (final GlobalSavedSubLevelPointer pointer : pointers) {
+            if (deleteStoredSubLevel(holdingChunkMap, pointer, uuid, player)) {
+                deleted = true;
+            }
+        }
+
+        return deleted;
+    }
+
+    private static void deleteStoredSubLevels(@NotNull SubLevelHoldingChunkMap holdingChunkMap, @NotNull UUID uuid,
+                                              @Nullable GlobalSavedSubLevelPointer knownPointer, Optional<ServerPlayer> player) {
+        if (knownPointer != null) {
+            deleteStoredSubLevel(holdingChunkMap, knownPointer, uuid, player);
+            return;
+        }
+
+        // No pointer was known (for example a contraption that was only ever held in memory),
+        // so scan storage by UUID to be sure nothing is left behind.
+        for (final GlobalSavedSubLevelPointer pointer : findSubLevelPointers(holdingChunkMap.getStorage(), uuid, player)) {
+            deleteStoredSubLevel(holdingChunkMap, pointer, uuid, player);
+        }
     }
 
     private static boolean deleteStoredSubLevel(@NotNull SubLevelHoldingChunkMap holdingChunkMap, @NotNull GlobalSavedSubLevelPointer pointer, UUID uuid, Optional<ServerPlayer> player) {
@@ -416,9 +493,9 @@ public class SableUtils {
             holdingChunk = storage.attemptLoadHoldingChunk(pointer.chunkPos());
         }
 
-        boolean removedPointer = false;
         if (holdingChunk != null) {
-            removedPointer = holdingChunk.getSubLevelPointers().remove(pointer.local());
+            // The pointer may already have been removed by Sable's own queueDeletion, which is fine.
+            holdingChunk.getSubLevelPointers().remove(pointer.local());
             storage.attemptSaveHoldingChunk(pointer.chunkPos(), holdingChunk);
         }
 
@@ -430,11 +507,6 @@ public class SableUtils {
             SableFinder.LOGGER.error("Failed to flush sub-level storage after deleting contraption {}", uuid, e);
             report(player, "sablefinder.message.error.title",
                     Component.translatable("sablefinder.message.delete.flush_failed"));
-        }
-
-        if (!removedPointer) {
-            SableFinder.LOGGER.warn("Contraption {} was cleared from storage, but its holding-chunk pointer was already missing", uuid);
-            report(player, Component.translatable("sablefinder.message.delete.pointer_missing", uuid.toString()));
         }
 
         return true;
@@ -460,23 +532,102 @@ public class SableUtils {
         return null;
     }
 
-    private static GlobalSavedSubLevelPointer findSubLevelPointer(@NotNull ServerSubLevelContainer container, @NotNull UUID uuid, Optional<ServerPlayer> player) {
-        final SubLevelHoldingChunkMap holdingChunkMap = container.getHoldingChunkMap();
+    private static boolean removeHoldingSubLevel(@NotNull SubLevelHoldingChunkMap holdingChunkMap, @NotNull UUID uuid) {
+        try {
+            final Field allField = SubLevelHoldingChunkMap.class.getDeclaredField("allHoldingSubLevels");
+            allField.setAccessible(true);
 
-        final HoldingSubLevel holdingSubLevel = holdingChunkMap.getHoldingSubLevel(uuid);
-        if (holdingSubLevel != null && holdingSubLevel.pointer() != null) {
-            return holdingSubLevel.pointer();
-        }
-        final GlobalSavedSubLevelPointer[] found = new GlobalSavedSubLevelPointer[1];
-        forEachStoredSubLevel(holdingChunkMap.getStorage(), (chunkPos, pointer, data) -> {
-            if (uuid.equals(data.uuid())) {
-                found[0] = new GlobalSavedSubLevelPointer(chunkPos, pointer.storageIndex(), pointer.subLevelIndex());
+            final Object allValue = allField.get(holdingChunkMap);
+            if (!(allValue instanceof Map<?, ?> allHoldingSubLevels)) {
                 return false;
+            }
+
+            final boolean removed = allHoldingSubLevels.remove(uuid) != null;
+
+            final Field loadedField = SubLevelHoldingChunkMap.class.getDeclaredField("loadedHoldingChunks");
+            loadedField.setAccessible(true);
+
+            final Object loadedValue = loadedField.get(holdingChunkMap);
+            if (loadedValue instanceof Map<?, ?> loadedHoldingChunks) {
+                for (final Object value : loadedHoldingChunks.values()) {
+                    if (value instanceof SubLevelHoldingChunk holdingChunk) {
+                        removeFromHoldingChunk(holdingChunk, uuid);
+                    }
+                }
+            }
+
+            return removed;
+        } catch (final ReflectiveOperationException | RuntimeException e) {
+            SableFinder.LOGGER.warn("Unable to remove Sable's in-memory holding sub-level {} while deleting a contraption", uuid, e);
+            return false;
+        }
+    }
+
+    private static void removeFromHoldingChunk(@NotNull SubLevelHoldingChunk holdingChunk, @NotNull UUID uuid) {
+        try {
+            final Field field = SubLevelHoldingChunk.class.getDeclaredField("loadedHoldingSubLevels");
+            field.setAccessible(true);
+
+            if (field.get(holdingChunk) instanceof Map<?, ?> loadedHoldingSubLevels) {
+                loadedHoldingSubLevels.remove(uuid);
+            }
+        } catch (final ReflectiveOperationException | RuntimeException e) {
+            SableFinder.LOGGER.warn("Unable to remove Sable's in-memory holding sub-level {} from a holding chunk", uuid, e);
+        }
+    }
+
+    private static void unqueueDeletion(@NotNull SubLevelHoldingChunkMap holdingChunkMap, @Nullable GlobalSavedSubLevelPointer pointer) {
+        if (pointer == null) {
+            return;
+        }
+
+        try {
+            final Field field = SubLevelHoldingChunkMap.class.getDeclaredField("queuedDeletion");
+            field.setAccessible(true);
+
+            if (field.get(holdingChunkMap) instanceof Collection<?> queuedDeletion) {
+                queuedDeletion.remove(pointer);
+            }
+        } catch (final ReflectiveOperationException | RuntimeException e) {
+            SableFinder.LOGGER.warn("Unable to remove queued deletion entry {}; it may be processed again on the next save", pointer, e);
+        }
+    }
+
+    /**
+     * Frees the plot a stored or held sub-level occupied. Sable only clears occupancy when a
+     * sub-level is removed while loaded, so unloaded contraptions would otherwise keep their
+     * plot marked as used forever.
+     */
+    private static void clearPlotOccupancy(@NotNull ServerSubLevelContainer container, @NotNull SubLevelData data) {
+        final CompoundTag plotTag = data.fullTag().getCompound("plot");
+
+        if (!plotTag.contains("plot_x") || !plotTag.contains("plot_z")) {
+            return;
+        }
+
+        final int plotX = plotTag.getInt("plot_x");
+        final int plotZ = plotTag.getInt("plot_z");
+
+        // A sub-level that is still loaded owns its plot, so never free it from here.
+        if (container.getSubLevel(plotX, plotZ) != null) {
+            return;
+        }
+
+        container.getOccupancy().clear(container.getIndex(plotX, plotZ));
+        SubLevelOccupancySavedData.getOrLoad(container.getLevel()).setDirty();
+    }
+
+    private static @NotNull List<GlobalSavedSubLevelPointer> findSubLevelPointers(@NotNull SubLevelStorage storage, @NotNull UUID uuid, Optional<ServerPlayer> player) {
+        final List<GlobalSavedSubLevelPointer> found = new ArrayList<>();
+
+        forEachStoredSubLevel(storage, (chunkPos, pointer, data) -> {
+            if (uuid.equals(data.uuid())) {
+                found.add(new GlobalSavedSubLevelPointer(chunkPos, pointer.storageIndex(), pointer.subLevelIndex()));
             }
             return true;
         }, player);
 
-        return found[0];
+        return found;
     }
 
     private static void forEachStoredSubLevel(@NotNull SubLevelStorage storage, @NotNull StoredSubLevelVisitor visitor, Optional<ServerPlayer> player) {

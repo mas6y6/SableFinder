@@ -33,7 +33,7 @@ bin/
 .DS_Store
 
 ### Minecraft Modding ###
-run/
+runs/
 !**/src/**/run/
 **/src/generated/**/.cache/
 repo/

@@ -45,11 +45,7 @@ public class SimulatedCompat {
     }
 
 
-    public @Nullable ISFPhysicsStaffServerHandler getPhysicsStaffServerHandler(@Nullable MinecraftServer server) {
-        if (server == null) {
-            return null;
-        }
-
+    public @Nullable ISFPhysicsStaffServerHandler getPhysicsStaffServerHandler(MinecraftServer server) {
         var level = server.overworld();
 
         if (PhysicsStaffServerHandler.get(level) instanceof ISFPhysicsStaffServerHandler handler) {
