@@ -5,9 +5,7 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "accesors.PhysicsStaffLockAccessor",
-    "PhysicsStaffServerHandlerMixin"
-  ],
-  "client": [
+    "PhysicsStaffServerHandlerMixin",
     "NeoOwoNetworkingMixin"
   ],
   "injectors": {

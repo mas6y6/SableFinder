@@ -18,6 +18,6 @@ public class NeoOwoNetworkingMixin {
             )
     )
     private static @NotNull PayloadRegistrar sablefinder$optionalOwoRegistrar(@NotNull RegisterPayloadHandlersEvent event, @NotNull String version) {
-        return event.registrar(version).optional();
+        return event.registrar("1.0.0").optional();
     }
 }
