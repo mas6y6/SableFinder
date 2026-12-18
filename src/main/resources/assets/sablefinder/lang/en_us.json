@@ -221,5 +221,8 @@
 
   "key.sableFinder.next_contraption": "Next Contraption",
   "key.sableFinder.previous_contraption": "Previous Contraption",
-  "sablefinder.ui.sortby.tooltip": "Sorting by %s (%s)"
+  "sablefinder.ui.sortby.tooltip": "Sorting by %s (%s)",
+  "sablefinder.ui.search.dimension": "Match Dimension",
+  "sablefinder.ui.search.dimension.select": "Select dimension...",
+  "sablefinder.ui.search.dimension.none": "No dimensions available"
 }

@@ -52,6 +52,7 @@ public class SableContraptionData {
     private final CompoundTag fullTag;
     private final boolean isLoaded;
     private final ResourceKey<Level> dimension;
+    private final String fileName;
     private final boolean locked;
 
     private static final StreamCodec<ByteBuf, Vector3d> VECTOR_3D = StreamCodec.of(
@@ -152,6 +153,7 @@ public class SableContraptionData {
                 ByteBufCodecs.TRUSTED_COMPOUND_TAG.encode(buf, data.fullTag);
                 buf.writeBoolean(data.isLoaded);
                 DIMENSION_KEY.encode(buf, data.dimension);
+                NULLABLE_STRING.encode(buf, data.fileName);
                 buf.writeBoolean(data.locked);
             },
             buf -> new SableContraptionData(
@@ -172,6 +174,7 @@ public class SableContraptionData {
                     ByteBufCodecs.TRUSTED_COMPOUND_TAG.decode(buf),
                     buf.readBoolean(),
                     DIMENSION_KEY.decode(buf),
+                    NULLABLE_STRING.decode(buf),
                     buf.readBoolean()
             )
     );
@@ -182,7 +185,7 @@ public class SableContraptionData {
                                  final int plotX, final int plotZ, final int logSize, final ResourceKey<Biome> biome,
                                  final int dataVersion, final String displayName, final Vector3d linearVelocity,
                                  final Vector3d angularVelocity, final List<UUID> dependencies, final CompoundTag userData,
-                                 final CompoundTag fullTag, boolean isloaded, final ResourceKey<Level> dimension, final boolean locked) {
+                                 final CompoundTag fullTag, boolean isloaded, final ResourceKey<Level> dimension, String fileName, final boolean locked) {
         this.uuid = uuid;
         this.pose = pose;
         this.bounds = bounds;
@@ -200,6 +203,7 @@ public class SableContraptionData {
         this.fullTag = fullTag;
         this.isLoaded = isloaded;
         this.dimension = dimension;
+        this.fileName = fileName;
         this.locked = locked;
     }
 
@@ -211,12 +215,12 @@ public class SableContraptionData {
         return new Vector3d(vector.getDouble("x"), vector.getDouble("y"), vector.getDouble("z"));
     }
 
-    public static @NotNull SableContraptionData parse(final @NotNull SubLevelData data, final @NotNull ServerLevel level, boolean isloaded, boolean locked) {
-        return parse(data, level, isloaded, locked, true);
+    public static @NotNull SableContraptionData parse(final @NotNull SubLevelData data, final @NotNull ServerLevel level, String fileName, boolean isloaded, boolean locked) {
+        return parse(data, level, fileName, isloaded, locked, true);
     }
 
     public static @NotNull SableContraptionData parse(final @NotNull SubLevelData data, final @NotNull ServerLevel level,
-                                                      boolean isloaded, boolean locked, boolean loadChunks) {
+            String fileName, boolean isloaded, boolean locked, boolean loadChunks) {
         final CompoundTag fullTag = data.fullTag();
         final CompoundTag plot = fullTag.getCompound("plot");
         final CompoundTag chunksTag = plot.getCompound("chunks");
@@ -241,6 +245,7 @@ public class SableContraptionData {
                 fullTag,
                 isloaded,
                 level.dimension(),
+                fileName,
                 locked
         );
 

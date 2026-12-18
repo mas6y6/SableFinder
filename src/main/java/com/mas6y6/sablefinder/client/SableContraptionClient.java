@@ -7,6 +7,8 @@ import com.mas6y6.sablefinder.networking.SableContraptionListRequestPacket;
 import com.mas6y6.sablefinder.networking.SableContraptionRequestPacket;
 import com.mas6y6.sablefinder.networking.SearchForContraptionsRequestPacket;
 import com.mas6y6.sablefinder.networking.SearchForContraptionsResponsePacket;
+import com.mas6y6.sablefinder.networking.SearchFiltersDataRequestPacket;
+import com.mas6y6.sablefinder.networking.SearchFiltersDataResponsePacket;
 import com.mas6y6.sablefinder.networking.SetContraptionLockPacket;
 import com.mas6y6.sablefinder.sable.SableContraptionData;
 import com.mas6y6.sablefinder.search.SearchFilters;
@@ -70,5 +72,13 @@ public final class SableContraptionClient {
                 : blocked();
 
         return new SearchRequest(requestId, future);
+    }
+
+    public static @NotNull CompletableFuture<SearchFiltersDataResponsePacket> requestSearchFilters() {
+        if (!ClientPayloadHandler.allowOperation()) {
+            return blocked();
+        }
+
+        return PacketRequests.sendToServer(new SearchFiltersDataRequestPacket(PacketRequests.newId()));
     }
 }

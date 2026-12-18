@@ -234,6 +234,8 @@ public class SearchEngine {
                                    @Nullable String nameQuery, @Nullable String uuidQuery, @Nullable Map<ResourceLocation, BlockFilter> requiredBlocks) {
         final TextSearchMethod method = filters.textMethod();
 
+
+
         if (nameQuery != null) {
             final String name = contraption.displayName() != null ? contraption.displayName() : "";
             if (!method.matches(nameQuery, name)) {
@@ -243,6 +245,17 @@ public class SearchEngine {
 
         if (uuidQuery != null && !method.matches(uuidQuery, contraption.uuid().toString())) {
             return false;
+        }
+
+        if (filters.useSpecificDimension()) {
+            final String wanted = filters.specificDimension();
+            if (wanted == null || wanted.isBlank()) {
+                return false;
+            }
+            final String actual = contraption.dimension() != null ? contraption.dimension().location().toString() : "";
+            if (!wanted.equals(actual)) {
+                return false;
+            }
         }
 
         if (filters.useBlockSize() || (requiredBlocks != null && !requiredBlocks.isEmpty())) {

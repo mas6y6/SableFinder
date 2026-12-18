@@ -80,5 +80,17 @@ public class Networking {
                 SetContraptionLockPacket.STREAM_CODEC,
                 SetContraptionLockPacket::handleServer
         );
+
+        payloadregister.playToServer(
+                SearchFiltersDataRequestPacket.TYPE,
+                SearchFiltersDataRequestPacket.STREAM_CODEC,
+                SearchFiltersDataRequestPacket::handleServer
+        );
+
+        payloadregister.playToClient(
+                SearchFiltersDataResponsePacket.TYPE,
+                SearchFiltersDataResponsePacket.STREAM_CODEC,
+                SearchFiltersDataResponsePacket::handleClient
+        );
     }
 }

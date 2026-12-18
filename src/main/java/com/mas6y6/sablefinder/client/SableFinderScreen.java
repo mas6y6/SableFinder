@@ -601,7 +601,14 @@ public class SableFinderScreen extends BaseOwoScreen<FlowLayout> {
 
         ButtonComponent searchButton = Components.button(
                 Component.translatable("sablefinder.ui.list.search"),
-                button -> Minecraft.getInstance().setScreen(new SearchScreen(this))
+                button -> SableContraptionClient.requestSearchFilters().whenComplete((data, error) ->
+                        onMainThread(() -> {
+                            if (error != null || data == null) {
+                                showRequestError("sablefinder.ui.error.load_contraption", error);
+                                return;
+                            }
+                            Minecraft.getInstance().setScreen(new SearchScreen(this, data));
+                        }))
         );
         searchButton.horizontalSizing(Sizing.expand());
         searchButton.verticalSizing(Sizing.fill(8));
@@ -895,7 +902,6 @@ public class SableFinderScreen extends BaseOwoScreen<FlowLayout> {
 
     private void setDetails(FlowLayout content) {
         if (detailsContent == null) {
-            detailsContent.clearChildren();
             return;
         }
 

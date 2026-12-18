@@ -81,6 +81,11 @@ public class SableUtils {
     private static volatile @NotNull List<UUID> cachedContraptionUuids = List.of();
     private static volatile long cachedContraptionUuidsAt = 0L;
 
+    public static void invalidateContraptionUuidCache() {
+        cachedContraptionUuids = List.of();
+        cachedContraptionUuidsAt = 0L;
+    }
+
     public static @NotNull List<SableContraptionData> getAllContraptions(@NotNull MinecraftServer server, Optional<ServerPlayer> player) {
         return scanContraptions(buildScanPlan(server,player),player);
     }
@@ -254,7 +259,7 @@ public class SableUtils {
 
             final Map<UUID, SubLevelData> live = new LinkedHashMap<>(scan.liveSubLevels());
 
-            forEachStoredSubLevel(scan.storage(), (chunkPos, pointer, data) -> {
+            forEachStoredSubLevel(scan.storage(), (chunkPos, pointer, data, fileName) -> {
                 checkCancelled(cancelled, player);
 
                 final SubLevelData effective = live.remove(data.uuid());
@@ -268,6 +273,7 @@ public class SableUtils {
                 list.add(SableContraptionData.parse(
                         chosen,
                         scan.level(),
+                        fileName,
                         scan.loadedUuids().contains(chosen.uuid()),
                         scan.lockedUuids().contains(chosen.uuid())
                 ));
@@ -285,6 +291,7 @@ public class SableUtils {
                 list.add(SableContraptionData.parse(
                         data,
                         scan.level(),
+                        null,
                         scan.loadedUuids().contains(data.uuid()),
                         scan.lockedUuids().contains(data.uuid())
                 ));
@@ -453,7 +460,7 @@ public class SableUtils {
 
         final List<GlobalSavedSubLevelPointer> pointers = new ArrayList<>();
 
-        forEachStoredSubLevel(holdingChunkMap.getStorage(), (chunkPos, pointer, data) -> {
+        forEachStoredSubLevel(holdingChunkMap.getStorage(), (chunkPos, pointer, data, fileName) -> {
             if (uuid.equals(data.uuid())) {
                 pointers.add(new GlobalSavedSubLevelPointer(chunkPos, pointer.storageIndex(), pointer.subLevelIndex()));
                 clearPlotOccupancy(container, data);
@@ -620,7 +627,7 @@ public class SableUtils {
     private static @NotNull List<GlobalSavedSubLevelPointer> findSubLevelPointers(@NotNull SubLevelStorage storage, @NotNull UUID uuid, Optional<ServerPlayer> player) {
         final List<GlobalSavedSubLevelPointer> found = new ArrayList<>();
 
-        forEachStoredSubLevel(storage, (chunkPos, pointer, data) -> {
+        forEachStoredSubLevel(storage, (chunkPos, pointer, data, fileName) -> {
             if (uuid.equals(data.uuid())) {
                 found.add(new GlobalSavedSubLevelPointer(chunkPos, pointer.storageIndex(), pointer.subLevelIndex()));
             }
@@ -665,7 +672,7 @@ public class SableUtils {
                         final SubLevelData data = storage.attemptLoadSubLevel(chunkPos, pointer);
                         if (data == null) continue;
 
-                        if (!visitor.visit(chunkPos, pointer, data)) {
+                        if (!visitor.visit(chunkPos, pointer, data, fileName)) {
                             return;
                         }
                     }
@@ -676,7 +683,7 @@ public class SableUtils {
 
     @FunctionalInterface
     private interface StoredSubLevelVisitor {
-        boolean visit(ChunkPos chunkPos, SavedSubLevelPointer pointer, SubLevelData data);
+        boolean visit(ChunkPos chunkPos, SavedSubLevelPointer pointer, SubLevelData data, String fileName);
     }
 
     public static boolean isSublevelLoaded(@NotNull MinecraftServer server, UUID uuid, Optional<ServerPlayer> player) {
@@ -690,3 +697,5 @@ public class SableUtils {
         return false;
     }
 }
+
+

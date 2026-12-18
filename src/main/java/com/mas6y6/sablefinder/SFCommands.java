@@ -4,6 +4,7 @@ import com.mas6y6.sablefinder.networking.CheckExistencePacket;
 import com.mas6y6.sablefinder.networking.ClientToastMessagePacket;
 import com.mas6y6.sablefinder.networking.OpenGUIPacket;
 import com.mas6y6.sablefinder.networking.PacketRequests;
+import com.mas6y6.sablefinder.sable.SableStorageRepair;
 import com.mas6y6.sablefinder.sable.SableUtils;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.StringArgumentType;
@@ -52,6 +53,10 @@ public class SFCommands {
                         .then(Commands.literal("open")
                                 .requires(source -> source.hasPermission(Commands.LEVEL_ADMINS))
                                 .executes(SFCommands::executeOpenGui))
+                        .then(Commands.literal("repair")
+                                .requires(source -> source.hasPermission(Commands.LEVEL_ADMINS))
+                                .then(Commands.literal("scan").executes(ctx -> executeRepair(ctx, false)))
+                                .then(Commands.literal("apply").executes(ctx -> executeRepair(ctx, true))))
         );
     }
 
@@ -135,6 +140,42 @@ public class SFCommands {
         }
 
         return 0;
+    }
+
+    private static int executeRepair(@NotNull CommandContext<CommandSourceStack> context, boolean apply) {
+        MinecraftServer server = context.getSource().getServer();
+        Optional<ServerPlayer> player = Optional.ofNullable(context.getSource().getPlayer());
+        context.getSource().sendSystemMessage(Component.literal("[SableFinder] " + (apply ? "Applying" : "Scanning") + " Sable storage pointer repair... (backup world first)"));
+
+        try {
+            SableStorageRepair.RepairReport report = apply
+                    ? SableStorageRepair.apply(server, player)
+                    : SableStorageRepair.scan(server, player);
+
+            context.getSource().sendSystemMessage(Component.literal("[SableFinder] Repair " + (apply ? "apply" : "scan") + ": " + report.summary()));
+            int shown = 0;
+            for (String detail : report.details()) {
+                if (shown++ >= 20) {
+                    context.getSource().sendSystemMessage(Component.literal("[SableFinder] ... " + (report.details().size() - 20) + " more (see log)"));
+                    break;
+                }
+                context.getSource().sendSystemMessage(Component.literal("[SableFinder] - " + detail));
+            }
+            for (String detail : report.details()) {
+                SableFinder.LOGGER.info("[SableRepair] {}", detail);
+            }
+            if (apply) {
+                SableUtils.invalidateContraptionUuidCache();
+                context.getSource().sendSystemMessage(Component.literal("[SableFinder] Repair applied. Restart server if contraptions were still stuck."));
+            } else {
+                context.getSource().sendSystemMessage(Component.literal("[SableFinder] Dry run only. Use '/sablefinder repair apply' to apply fixes."));
+            }
+            return 1;
+        } catch (Exception e) {
+            SableFinder.LOGGER.error("Sable storage repair failed", e);
+            context.getSource().sendFailure(Component.literal("[SableFinder] Repair failed: " + e.getMessage()));
+            return 0;
+        }
     }
 
     private static @Nullable CheckExistencePacket awaitClientResponse(@NotNull ServerPlayer player) {
