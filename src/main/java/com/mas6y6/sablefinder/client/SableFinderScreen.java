@@ -76,6 +76,7 @@ public class SableFinderScreen extends BaseOwoScreen<FlowLayout> {
     private FlowLayout detailsPanel;
     private ScrollContainer<FlowLayout> listScroll;
     private ButtonComponent refreshButton;
+    private @Nullable ButtonComponent reloadContraptionButton;
     private @Nullable ButtonComponent sidebarSortByButton;
     private @Nullable ButtonComponent sidebarSortDirectionButton;
 
@@ -85,6 +86,10 @@ public class SableFinderScreen extends BaseOwoScreen<FlowLayout> {
     private int selectedContraptionIndex = 0;
     private boolean isSearchResults = false;
     private boolean reloading = false;
+
+    // The locked-state label inside the identity card, so a lock toggle can update it in place
+    // without rebuilding (and reloading) the whole details view.
+    private @Nullable LabelComponent lockedDetailLabel;
 
     // Kept in memory only so the choice survives closing and reopening the screen, but not a restart.
     private static SortBy sortBy = SortBy.HAS_NAME;
@@ -223,6 +228,85 @@ public class SableFinderScreen extends BaseOwoScreen<FlowLayout> {
                         displayContraptionDetails(data);
                     }
                 }));
+    }
+
+    /**
+     * Dedicated reload: force-fresh a single contraption from storage without rescanning the
+     * whole list. Only the selected contraption's details are replaced.
+     */
+    private void reloadSelectedContraption() {
+        if (selectedUuid == null || !ClientPayloadHandler.isCompatible()) {
+            return;
+        }
+
+        setDetails(centeredLabel("sablefinder.ui.list.loading_detail"));
+
+        SableContraptionClient.requestContraptionFresh(selectedUuid).whenComplete((data, error) ->
+                onMainThread(() -> {
+                    if (error != null || data == null || !Objects.equals(selectedUuid, data.uuid())) {
+                        if (error != null) {
+                            showRequestError("sablefinder.ui.error.load_contraption", error);
+                        } else if (data == null) {
+                            showRequestError("sablefinder.ui.error.load_contraption", null);
+                        }
+                        return;
+                    }
+
+                    detailsContent.clearChildren();
+                    displayContraptionDetails(data);
+                }));
+    }
+
+    /**
+     * Removes the selected contraption from the local list only (the server already deleted it),
+     * then re-selects the next row so the screen stays populated without a full storage re-scan.
+     */
+    private void removeSelectedContraptionLocally() {
+        if (selectedUuid == null) {
+            return;
+        }
+
+        contraptions.removeIf(entry -> entry.uuid().equals(selectedUuid));
+        rebuildContraptionIndices();
+        rebuildContraptionList();
+        updateHeader();
+
+        if (contraptions.isEmpty()) {
+            selectedUuid = null;
+            selectedContraptionIndex = 0;
+            updateContraptionSelection();
+            showNoSelection();
+        } else {
+            final int nextIndex = Math.min(selectedContraptionIndex, contraptions.size() - 1);
+            selectContraption(nextIndex);
+        }
+    }
+
+    private void rebuildContraptionIndices() {
+        contraptionIndices.clear();
+        for (int i = 0; i < contraptions.size(); i++) {
+            contraptionIndices.putIfAbsent(contraptions.get(i).uuid(), i);
+        }
+    }
+
+    /** Updates a single list row's locked state without reloading the contraption list. */
+    private void updateListRowLock(@NotNull UUID uuid, boolean locked) {
+        for (int i = 0; i < contraptions.size(); i++) {
+            final ContraptionEntry entry = contraptions.get(i);
+            if (entry.uuid().equals(uuid) && entry.isLocked() != locked) {
+                contraptions.set(i, new ContraptionEntry(
+                        uuid,
+                        entry.name(),
+                        entry.nameEmpty(),
+                        entry.isLoaded(),
+                        locked,
+                        entry.dimension()
+                ));
+                rebuildContraptionList();
+                updateHeader();
+                break;
+            }
+        }
     }
 
     private void onMainThread(@NotNull Runnable action) {
@@ -1096,9 +1180,10 @@ public class SableFinderScreen extends BaseOwoScreen<FlowLayout> {
             row.child(Components.spacer(5));
             row.child(Components.label(Component.translatable("sablefinder.ui.simulated")));
             row.child(Components.label(Component.translatable("sablefinder.ui.islocked")));
-            row.child(Components.label(Component.translatable(
+            lockedDetailLabel = Components.label(Component.translatable(
                     data.isLocked() ? "sablefinder.ui.true" : "sablefinder.ui.false"
-            )));
+            ));
+            row.child(lockedDetailLabel);
         }
 
         card.child(row);
@@ -1117,12 +1202,11 @@ public class SableFinderScreen extends BaseOwoScreen<FlowLayout> {
                     Minecraft minecraft = Minecraft.getInstance();
                     minecraft.setScreen(null);
 
-                    Vector3d position = data.pose().position();
-
                     if (minecraft.getConnection() != null) {
+                        // Let the server ask Sable to load the contraption before moving the
+                        // player. A vanilla /tp alone lands in empty space for stored sub-levels.
                         minecraft.getConnection().sendCommand(
-                                "execute in " + data.dimension().location()
-                                        + " run tp @s " + formatCoords(position)
+                                "sablefinder teleport " + data.uuid()
                         );
                     }
                 }
@@ -1136,6 +1220,11 @@ public class SableFinderScreen extends BaseOwoScreen<FlowLayout> {
                             formatCoords(data.pose().position())
                     );
                 }
+        ));
+
+        card.child(OwoUtils.fullWidthButton(
+                Component.translatable("sablefinder.ui.button.reload_contraption"),
+                button -> reloadSelectedContraption()
         ));
 
         // Two-step delete: the first click arms it, the second actually deletes.
@@ -1160,7 +1249,7 @@ public class SableFinderScreen extends BaseOwoScreen<FlowLayout> {
                     button.active = false;
                     button.setMessage(Component.translatable("sablefinder.ui.button.deleting"));
                     PacketDistributor.sendToServer(new DeleteContraptionPacket(data.uuid()));
-                    resetAndRefreshContraptions();
+                    removeSelectedContraptionLocally();
                 }
         ));
 
@@ -1173,17 +1262,38 @@ public class SableFinderScreen extends BaseOwoScreen<FlowLayout> {
                             ? "sablefinder.ui.button.unlock_contraption"
                             : "sablefinder.ui.button.lock_contraption"),
                     button -> {
-                        // The server owns the physics staff; ask it to flip the lock and redraw
-                        // from the payload it sends back.
+                        // The server owns the physics staff; ask it to flip the lock. Update the
+                        // lock state in place instead of reloading the whole contraption.
+                        if (!ClientPayloadHandler.allowOperation()) {
+                            return;
+                        }
+
                         button.active = false;
 
                         SableContraptionClient.setLocked(data.uuid(), !data.isLocked())
                                 .whenComplete((updated, error) -> onMainThread(() -> {
+                                    button.active = true;
+
                                     if (error != null || !Objects.equals(selectedUuid, data.uuid())) {
                                         return;
                                     }
 
-                                    selectContraption(data.uuid()); // reload selected contraption
+                                    // Flip the details-card lock text without rebuilding the view.
+                                    if (lockedDetailLabel != null) {
+                                        lockedDetailLabel.text(Component.translatable(
+                                                updated.isLocked() ? "sablefinder.ui.true" : "sablefinder.ui.false"
+                                        ));
+                                    }
+
+                                    // Flip the button label to match the new state.
+                                    button.setMessage(Component.translatable(
+                                            updated.isLocked()
+                                                    ? "sablefinder.ui.button.unlock_contraption"
+                                                    : "sablefinder.ui.button.lock_contraption"
+                                    ));
+
+                                    // Keep the list row's lock icon in sync without a full refresh.
+                                    updateListRowLock(data.uuid(), updated.isLocked());
                                 }));
                     }
             );

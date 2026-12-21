@@ -2,6 +2,7 @@ package com.mas6y6.sablefinder.networking;
 
 import com.mas6y6.sablefinder.SableFinder;
 import com.mas6y6.sablefinder.mixininterface.ISFPhysicsStaffServerHandler;
+import com.mas6y6.sablefinder.sable.SableContraptionData;
 import com.mas6y6.sablefinder.sable.SableUtils;
 import com.mas6y6.sablefinder.simulated.SimulatedCompat;
 import io.netty.buffer.ByteBuf;
@@ -79,7 +80,13 @@ public record SetContraptionLockPacket(UUID requestId, UUID contraptionId, boole
                 }
 
                 if (contraption != null && server.isRunning()) {
-                    server.execute(() -> iPayloadContext.reply(new SableContraptionResponsePacket(packet.requestId(), contraption)));
+                    // Lock only flips the locked flag; everything else stays the same. Override the
+                    // cached value so the reply (and the server record cache) stay current without
+                    // rescanning storage.
+                    final SableContraptionData updated = contraption.withLocked(packet.locked());
+                    SableUtils.updateCachedContraption(updated);
+
+                    server.execute(() -> iPayloadContext.reply(new SableContraptionResponsePacket(packet.requestId(), updated)));
                 }
             });
         });

@@ -36,6 +36,7 @@ public record DeleteContraptionPacket(UUID contraptionUUID) implements CustomPac
         iPayloadContext.enqueueWork(() -> {
             if (iPayloadContext.player() instanceof ServerPlayer player ) {
                 if (SableUtils.deleteContraption(player.server, packet.contraptionUUID(), Optional.of(player))) {
+                    SableUtils.removeCachedContraption(packet.contraptionUUID());
                     PacketDistributor.sendToPlayer(player, new ClientToastMessagePacket(ClientToastMessagePacket.SLOT_SYSTEM,
                             Component.translatable("sablefinder.message.delete.title"),
                             Component.translatable("sablefinder.message.delete.success")

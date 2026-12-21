@@ -57,6 +57,12 @@ public class Networking {
                 ClientToastMessagePacket::handleClient
         );
 
+        payloadregister.playToClient(
+                ClientScanProgressPacket.TYPE,
+                ClientScanProgressPacket.STREAM_CODEC,
+                ClientScanProgressPacket::handleClient
+        );
+
         payloadregister.playToServer(
                 SearchForContraptionsRequestPacket.TYPE,
                 SearchForContraptionsRequestPacket.STREAM_CODEC,

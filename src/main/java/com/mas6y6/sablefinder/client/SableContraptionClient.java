@@ -33,11 +33,23 @@ public final class SableContraptionClient {
     }
 
     public static @NotNull CompletableFuture<SableContraptionData> requestContraption(UUID contraptionId) {
+        return requestContraption(contraptionId, false);
+    }
+
+    /**
+     * Forces a fresh storage scan for a single contraption (bypasses the record cache). Used by
+     * the dedicated "reload contraption" button.
+     */
+    public static @NotNull CompletableFuture<SableContraptionData> requestContraptionFresh(UUID contraptionId) {
+        return requestContraption(contraptionId, true);
+    }
+
+    private static @NotNull CompletableFuture<SableContraptionData> requestContraption(UUID contraptionId, boolean forceFresh) {
         if (!ClientPayloadHandler.allowOperation()) {
             return blocked();
         }
 
-        return PacketRequests.sendToServer(new SableContraptionRequestPacket(PacketRequests.newId(), contraptionId))
+        return PacketRequests.sendToServer(new SableContraptionRequestPacket(PacketRequests.newId(), contraptionId, forceFresh))
                 .thenApply(SableContraptionResponsePacket::contraption);
     }
 

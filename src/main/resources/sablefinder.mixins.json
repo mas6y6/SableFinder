@@ -6,7 +6,8 @@
   "mixins": [
     "accesors.PhysicsStaffLockAccessor",
     "PhysicsStaffServerHandlerMixin",
-    "NeoOwoNetworkingMixin"
+    "NeoOwoNetworkingMixin",
+    "SableContainerInitializeMixin"
   ],
   "injectors": {
     "defaultRequire": 1

@@ -17,7 +17,7 @@ public record SearchFilters(
         String uuidSearch,
 
         boolean useSpecificDimension,
-        String specificDimension,
+        ArrayList<String> dimensions,
 
         boolean useBlockSize,
         BlockSearchMethod blockSearchMethod,
@@ -41,7 +41,10 @@ public record SearchFilters(
                         ByteBufCodecs.STRING_UTF8.encode(buf, filters.uuidSearch());
 
                         ByteBufCodecs.BOOL.encode(buf, filters.useSpecificDimension());
-                        ByteBufCodecs.STRING_UTF8.encode(buf, filters.specificDimension());
+                        ByteBufCodecs.collection(
+                                ArrayList::new,
+                                ByteBufCodecs.STRING_UTF8
+                        ).encode(buf, filters.dimensions());
 
                         ByteBufCodecs.BOOL.encode(buf, filters.useBlockSize());
                         BlockSearchMethod.STREAM_CODEC.encode(buf, filters.blockSearchMethod());
@@ -64,7 +67,10 @@ public record SearchFilters(
                             ByteBufCodecs.STRING_UTF8.decode(buf),
 
                             ByteBufCodecs.BOOL.decode(buf),
-                            ByteBufCodecs.STRING_UTF8.decode(buf),
+                            ByteBufCodecs.collection(
+                                    ArrayList::new,
+                                    ByteBufCodecs.STRING_UTF8
+                            ).decode(buf),
 
                             ByteBufCodecs.BOOL.decode(buf),
                             BlockSearchMethod.STREAM_CODEC.decode(buf),
@@ -84,7 +90,7 @@ public record SearchFilters(
                 TextSearchMethod.CONTAINS,
                 false, "",
                 false, "",
-                false, "",
+                false, new ArrayList<>(),
                 false, BlockSearchMethod.LESS_THEN_OR_EQUAL, 0, 0,
                 false, new ArrayList<>()
         );
@@ -95,7 +101,7 @@ public record SearchFilters(
                 textMethod,
                 useNameSearch, nameSearch,
                 useUUIDSearch, uuidSearch,
-                useSpecificDimension, specificDimension,
+                useSpecificDimension, dimensions,
                 useBlockSize, blockSearchMethod, blockSize, blockSizeMax,
                 useBlockSearch, blockFilters
         );
@@ -106,7 +112,7 @@ public record SearchFilters(
                 textMethod,
                 useNameSearch, nameSearch,
                 useUUIDSearch, uuidSearch,
-                useSpecificDimension, specificDimension,
+                useSpecificDimension, dimensions,
                 useBlockSize, blockSearchMethod, blockSize, blockSizeMax,
                 useBlockSearch, blockFilters
         );
@@ -117,7 +123,7 @@ public record SearchFilters(
                 textMethod,
                 useNameSearch, nameSearch,
                 useUUIDSearch, uuidSearch,
-                useSpecificDimension, specificDimension,
+                useSpecificDimension, dimensions,
                 useBlockSize, blockSearchMethod, blockSize, blockSizeMax,
                 useBlockSearch, blockFilters
         );
@@ -128,7 +134,7 @@ public record SearchFilters(
                 textMethod,
                 useNameSearch, nameSearch,
                 useUUIDSearch, uuidSearch,
-                useSpecificDimension, specificDimension,
+                useSpecificDimension, dimensions,
                 useBlockSize, blockSearchMethod, blockSize, blockSizeMax,
                 useBlockSearch, blockFilters
         );
@@ -139,7 +145,7 @@ public record SearchFilters(
                 textMethod,
                 useNameSearch, nameSearch,
                 useUUIDSearch, uuidSearch,
-                useSpecificDimension, specificDimension,
+                useSpecificDimension, dimensions,
                 useBlockSize, blockSearchMethod, blockSize, blockSizeMax,
                 useBlockSearch, blockFilters
         );
@@ -150,7 +156,7 @@ public record SearchFilters(
                 textMethod,
                 useNameSearch, nameSearch,
                 useUUIDSearch, uuidSearch,
-                useSpecificDimension, specificDimension,
+                useSpecificDimension, dimensions,
                 useBlockSize, blockSearchMethod, blockSize, blockSizeMax,
                 useBlockSearch, blockFilters
         );
@@ -161,7 +167,7 @@ public record SearchFilters(
                 textMethod,
                 useNameSearch, nameSearch,
                 useUUIDSearch, uuidSearch,
-                useSpecificDimension, specificDimension,
+                useSpecificDimension, dimensions,
                 useBlockSize, blockSearchMethod, blockSize, blockSizeMax,
                 useBlockSearch, blockFilters
         );
@@ -172,7 +178,7 @@ public record SearchFilters(
                 textMethod,
                 useNameSearch, nameSearch,
                 useUUIDSearch, uuidSearch,
-                useSpecificDimension, specificDimension,
+                useSpecificDimension, dimensions,
                 useBlockSize, blockSearchMethod, blockSize, blockSizeMax,
                 useBlockSearch, blockFilters
         );
@@ -183,7 +189,7 @@ public record SearchFilters(
                 textMethod,
                 useNameSearch, nameSearch,
                 useUUIDSearch, uuidSearch,
-                useSpecificDimension, specificDimension,
+                useSpecificDimension, dimensions,
                 useBlockSize, blockSearchMethod, blockSize, blockSizeMax,
                 useBlockSearch, blockFilters
         );
@@ -194,7 +200,7 @@ public record SearchFilters(
                 textMethod,
                 useNameSearch, nameSearch,
                 useUUIDSearch, uuidSearch,
-                useSpecificDimension, specificDimension,
+                useSpecificDimension, dimensions,
                 useBlockSize, blockSearchMethod, blockSize, blockSizeMax,
                 useBlockSearch, blockFilters
         );
@@ -205,7 +211,7 @@ public record SearchFilters(
                 textMethod,
                 useNameSearch, nameSearch,
                 useUUIDSearch, uuidSearch,
-                useSpecificDimension, specificDimension,
+                useSpecificDimension, dimensions,
                 useBlockSize, blockSearchMethod, blockSize, blockSizeMax,
                 useBlockSearch, blockFilters
         );
@@ -216,18 +222,18 @@ public record SearchFilters(
                 textMethod,
                 useNameSearch, nameSearch,
                 useUUIDSearch, uuidSearch,
-                useSpecificDimension, specificDimension,
+                useSpecificDimension, dimensions,
                 useBlockSize, blockSearchMethod, blockSize, blockSizeMax,
                 useBlockSearch, blockFilters
         );
     }
 
-    public @NotNull SearchFilters withSpecificDimension(String specificDimension) {
+    public @NotNull SearchFilters withDimensions(ArrayList<String> dimensions) {
         return new SearchFilters(
                 textMethod,
                 useNameSearch, nameSearch,
                 useUUIDSearch, uuidSearch,
-                useSpecificDimension, specificDimension,
+                useSpecificDimension, dimensions,
                 useBlockSize, blockSearchMethod, blockSize, blockSizeMax,
                 useBlockSearch, blockFilters
         );

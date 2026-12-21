@@ -2,6 +2,7 @@ package com.mas6y6.sablefinder.sable;
 
 import dev.ryanhcode.sable.companion.math.BoundingBox3d;
 import dev.ryanhcode.sable.companion.math.Pose3d;
+import dev.ryanhcode.sable.sublevel.storage.holding.GlobalSavedSubLevelPointer;
 import dev.ryanhcode.sable.sublevel.storage.serialization.SubLevelData;
 import io.netty.buffer.ByteBuf;
 import net.minecraft.core.BlockPos;
@@ -54,6 +55,7 @@ public class SableContraptionData {
     private final ResourceKey<Level> dimension;
     private final String fileName;
     private final boolean locked;
+    private final GlobalSavedSubLevelPointer storagePointer;
 
     private static final StreamCodec<ByteBuf, Vector3d> VECTOR_3D = StreamCodec.of(
             (buf, vector) -> {
@@ -103,6 +105,29 @@ public class SableContraptionData {
                 buf.writeInt(pos.z);
             },
             buf -> new ChunkPos(buf.readInt(), buf.readInt())
+    );
+
+    private static final StreamCodec<ByteBuf, GlobalSavedSubLevelPointer> GLOBAL_POINTER = StreamCodec.of(
+            (buf, pointer) -> {
+                CHUNK_POS.encode(buf, pointer.chunkPos());
+                buf.writeShort(pointer.storageIndex());
+                buf.writeShort(pointer.subLevelIndex());
+            },
+            buf -> new GlobalSavedSubLevelPointer(
+                    CHUNK_POS.decode(buf),
+                    buf.readShort(),
+                    buf.readShort()
+            )
+    );
+
+    private static final StreamCodec<ByteBuf, GlobalSavedSubLevelPointer> NULLABLE_GLOBAL_POINTER = StreamCodec.of(
+            (buf, pointer) -> {
+                buf.writeBoolean(pointer != null);
+                if (pointer != null) {
+                    GLOBAL_POINTER.encode(buf, pointer);
+                }
+            },
+            buf -> buf.readBoolean() ? GLOBAL_POINTER.decode(buf) : null
     );
 
     private static final StreamCodec<ByteBuf, String> NULLABLE_STRING = StreamCodec.of(
@@ -155,6 +180,7 @@ public class SableContraptionData {
                 DIMENSION_KEY.encode(buf, data.dimension);
                 NULLABLE_STRING.encode(buf, data.fileName);
                 buf.writeBoolean(data.locked);
+                NULLABLE_GLOBAL_POINTER.encode(buf, data.storagePointer);
             },
             buf -> new SableContraptionData(
                     UUIDUtil.STREAM_CODEC.decode(buf),
@@ -175,7 +201,8 @@ public class SableContraptionData {
                     buf.readBoolean(),
                     DIMENSION_KEY.decode(buf),
                     NULLABLE_STRING.decode(buf),
-                    buf.readBoolean()
+                    buf.readBoolean(),
+                    NULLABLE_GLOBAL_POINTER.decode(buf)
             )
     );
 
@@ -185,7 +212,8 @@ public class SableContraptionData {
                                  final int plotX, final int plotZ, final int logSize, final ResourceKey<Biome> biome,
                                  final int dataVersion, final String displayName, final Vector3d linearVelocity,
                                  final Vector3d angularVelocity, final List<UUID> dependencies, final CompoundTag userData,
-                                 final CompoundTag fullTag, boolean isloaded, final ResourceKey<Level> dimension, String fileName, final boolean locked) {
+                                 final CompoundTag fullTag, boolean isloaded, final ResourceKey<Level> dimension, String fileName,
+                                 final boolean locked, @Nullable GlobalSavedSubLevelPointer storagePointer) {
         this.uuid = uuid;
         this.pose = pose;
         this.bounds = bounds;
@@ -205,6 +233,7 @@ public class SableContraptionData {
         this.dimension = dimension;
         this.fileName = fileName;
         this.locked = locked;
+        this.storagePointer = storagePointer;
     }
 
     private static @Nullable Vector3d readOptionalVector3d(final @NotNull CompoundTag tag, final @NotNull String key) {
@@ -215,12 +244,53 @@ public class SableContraptionData {
         return new Vector3d(vector.getDouble("x"), vector.getDouble("y"), vector.getDouble("z"));
     }
 
+    /**
+     * Minimal server-side record for commands that only need identity, dimension and pose.
+     * This avoids deserializing every stored chunk just to teleport to a contraption.
+     */
+    public static @NotNull SableContraptionData forTeleport(
+            final @NotNull UUID uuid,
+            final @NotNull Pose3d pose,
+            final @NotNull ResourceKey<Level> dimension,
+            final boolean isLoaded,
+            final @Nullable GlobalSavedSubLevelPointer storagePointer
+    ) {
+        return new SableContraptionData(
+                uuid,
+                pose,
+                new BoundingBox3d(0, 0, 0, 0, 0, 0),
+                new ChunkPos(0, 0),
+                0,
+                0,
+                0,
+                Biomes.PLAINS,
+                0,
+                null,
+                null,
+                null,
+                List.of(),
+                null,
+                null,
+                isLoaded,
+                dimension,
+                null,
+                false,
+                storagePointer
+        );
+    }
+
     public static @NotNull SableContraptionData parse(final @NotNull SubLevelData data, final @NotNull ServerLevel level, String fileName, boolean isloaded, boolean locked) {
-        return parse(data, level, fileName, isloaded, locked, true);
+        return parse(data, level, fileName, isloaded, locked, true, null);
     }
 
     public static @NotNull SableContraptionData parse(final @NotNull SubLevelData data, final @NotNull ServerLevel level,
             String fileName, boolean isloaded, boolean locked, boolean loadChunks) {
+        return parse(data, level, fileName, isloaded, locked, loadChunks, null);
+    }
+
+    public static @NotNull SableContraptionData parse(final @NotNull SubLevelData data, final @NotNull ServerLevel level,
+            String fileName, boolean isloaded, boolean locked, boolean loadChunks,
+            @Nullable GlobalSavedSubLevelPointer storagePointer) {
         final CompoundTag fullTag = data.fullTag();
         final CompoundTag plot = fullTag.getCompound("plot");
         final CompoundTag chunksTag = plot.getCompound("chunks");
@@ -246,7 +316,8 @@ public class SableContraptionData {
                 isloaded,
                 level.dimension(),
                 fileName,
-                locked
+                locked,
+                storagePointer
         );
 
         if (loadChunks) {
@@ -358,6 +429,25 @@ public class SableContraptionData {
 
     public boolean isLocked() {
         return this.locked;
+    }
+
+    /**
+     * Returns a copy of this contraption with the locked state flipped. Used to keep the server
+     * record cache in sync after a lock toggle without rescanning storage.
+     */
+    public @NotNull SableContraptionData withLocked(boolean locked) {
+        return new SableContraptionData(
+                uuid, pose, bounds, originChunk,
+                plotX, plotZ, logSize, biome,
+                dataVersion, displayName, linearVelocity, angularVelocity,
+                dependencies, userData, fullTag,
+                isLoaded, dimension, fileName,
+                locked, storagePointer
+        );
+    }
+
+    public @Nullable GlobalSavedSubLevelPointer storagePointer() {
+        return this.storagePointer;
     }
 
     public int chunkCount() {

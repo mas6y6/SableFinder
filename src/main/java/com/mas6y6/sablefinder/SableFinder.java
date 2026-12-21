@@ -3,6 +3,7 @@ package com.mas6y6.sablefinder;
 import com.mas6y6.sablefinder.config.ConfigServer;
 import com.mas6y6.sablefinder.networking.Networking;
 import com.mas6y6.sablefinder.networking.PacketRequests;
+import com.mas6y6.sablefinder.sable.SableStorageRepair;
 import net.minecraft.server.MinecraftServer;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;

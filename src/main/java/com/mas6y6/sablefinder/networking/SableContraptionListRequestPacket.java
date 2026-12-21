@@ -4,6 +4,7 @@ import com.mas6y6.sablefinder.SableFinder;
 import com.mas6y6.sablefinder.sable.SableUtils;
 import io.netty.buffer.ByteBuf;
 import net.minecraft.core.UUIDUtil;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
@@ -40,12 +41,15 @@ public record SableContraptionListRequestPacket(UUID requestId) implements Reque
             if (iPayloadContext.player() instanceof ServerPlayer player) {
                 try {
                     final MinecraftServer server = player.serverLevel().getServer();
+                    ClientScanProgressPacket.send(player, true, Component.translatable("sablefinder.message.search.starting"));
                     SableUtils.buildContraptionsTagAsync(server, Optional.of(player)).whenComplete((tag, error) -> {
                         if (error != null) {
                             SableFinder.LOGGER.error("An error occurred while loading contraption list for player {}", player.getName().getString(), error);
+                            ClientScanProgressPacket.send(player, false, Component.empty());
                             return;
                         }
 
+                        ClientScanProgressPacket.send(player, false, Component.empty());
                         if (server.isRunning()) {
                             server.execute(() -> iPayloadContext.reply(new SableContraptionListResponsePacket(packet.requestId(), tag)));
                         }

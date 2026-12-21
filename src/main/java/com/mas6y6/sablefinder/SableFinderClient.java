@@ -17,6 +17,7 @@ import net.neoforged.fml.config.ModConfig;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
+import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.client.gui.ConfigurationScreen;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 import net.neoforged.neoforge.common.NeoForge;
@@ -31,6 +32,19 @@ public class SableFinderClient {
     public static final SystemToast.SystemToastId SYSTEM_TOAST_ID = new SystemToast.SystemToastId();
     public static final SystemToast.SystemToastId PROGRESS_TOAST_ID = new SystemToast.SystemToastId();
 
+    // Top-of-screen scan/search progress bar state, driven by ClientScanProgressPacket.
+    private static volatile boolean scanProgressActive = false;
+    private static volatile @NotNull net.minecraft.network.chat.Component scanProgressLabel = net.minecraft.network.chat.Component.empty();
+
+    public static void setScanProgress(@NotNull net.minecraft.network.chat.Component label) {
+        scanProgressLabel = label;
+        scanProgressActive = true;
+    }
+
+    public static void clearScanProgress() {
+        scanProgressActive = false;
+    }
+
     private static @NotNull ModContainer modContainer;
 
     public SableFinderClient(@NotNull IEventBus modEventBus, @NotNull ModContainer modContainer) {
@@ -40,6 +54,7 @@ public class SableFinderClient {
         modEventBus.register(this);
         NeoForge.EVENT_BUS.addListener(this::onLoggingOut);
         NeoForge.EVENT_BUS.addListener(this::onRegisterClientCommands);
+        NeoForge.EVENT_BUS.addListener(this::onRenderGui);
 
         modContainer.registerExtensionPoint(
                 IConfigScreenFactory.class,
@@ -64,6 +79,39 @@ public class SableFinderClient {
         event.register(Keybinds.REFRESH_KEY.get());
         event.register(Keybinds.GO_TO_NEXT_CONTRAPTION_KEY.get());
         event.register(Keybinds.GO_TO_PREVIOUS_CONTRAPTION_KEY.get());
+    }
+
+    private void onRenderGui(RenderGuiEvent.Post event) {
+        if (!scanProgressActive) {
+            return;
+        }
+
+        final var graphics = event.getGuiGraphics();
+        final int screenWidth = graphics.guiWidth();
+        final int barWidth = Math.min(220, screenWidth - 40);
+        final int barX = (screenWidth - barWidth) / 2;
+        final int barY = 6;
+        final int barHeight = 4;
+
+        // Track.
+        graphics.fill(barX, barY, barX + barWidth, barY + barHeight, 0xCC101216);
+
+        // Animated indeterminate fill so progress is visible even without a known total.
+        final long now = System.currentTimeMillis();
+        final int cycle = 1600;
+        final double phase = (now % cycle) / (double) cycle;
+        final int fillWidth = (int) (barWidth * 0.35);
+        final int fillX = barX + (int) ((barWidth - fillWidth) * phase);
+        graphics.fill(fillX, barY, fillX + fillWidth, barY + barHeight, 0xFF7FB4FF);
+
+        graphics.drawString(
+                Minecraft.getInstance().font,
+                scanProgressLabel,
+                barX,
+                barY + barHeight + 2,
+                0xFFFFFFFF,
+                true
+        );
     }
 
     private void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {

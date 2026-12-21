@@ -43,6 +43,7 @@
   "sablefinder.ui.button.reset": "Reset",
   "sablefinder.ui.button.teleport": "Teleport to",
   "sablefinder.ui.button.copy_coords": "Copy Coords",
+  "sablefinder.ui.button.reload_contraption": "Reload Contraption",
   "sablefinder.ui.button.copy": "Copy",
   "sablefinder.ui.button.copy_raw": "Copy Raw Sable Data",
   "sablefinder.ui.button.open": "Open",
@@ -182,6 +183,10 @@
   "sablefinder.message.version_mismatch.title": "§cOutdated SableFinder",
   "sablefinder.message.version_mismatch.body": "Your SableFinder version (%s) does not match the server's (%s). Please update to the same version.",
   "sablefinder.message.invalid_uuid": "Must be a valid UUID",
+  "sablefinder.message.teleport.success": "Loaded and teleported to contraption %s.",
+  "sablefinder.message.teleport.not_found": "Contraption %s was not found in Sable storage.",
+  "sablefinder.message.teleport.load_failed": "Sable could not load contraption %s. Check the server log.",
+  "sablefinder.message.teleport.no_dimension": "Cannot teleport to contraption %s: its dimension is missing.",
   "sablefinder.message.load_error": "An error occurred while loading contraptions: %s",
   "sablefinder.message.command_error": "An error occurred while executing the SableFinder command: %s",
 
@@ -218,11 +223,14 @@
 
   "sablefinder.configuration.suggestion_cache_ttl_ms": "Suggestion cache TTL (ms)",
   "sablefinder.configuration.suggestion_cache_ttl_ms.tooltip": "How long the cached list of contraption UUIDs stays fresh.\nOnly feeds /sablefinder view_uuid suggestions.\nEvery refresh scans every stored sub-level on disk.",
+  "sablefinder.configuration.contraption_data_cache_ttl_ms": "Contraption record cache TTL (ms)",
+  "sablefinder.configuration.contraption_data_cache_ttl_ms.tooltip": "How long cached contraption records stay fresh for single-contraption lookups.\nA fresh cache resolves one contraption without rescanning storage.\nSet to 0 to always rescan.",
 
   "key.sableFinder.next_contraption": "Next Contraption",
   "key.sableFinder.previous_contraption": "Previous Contraption",
   "sablefinder.ui.sortby.tooltip": "Sorting by %s (%s)",
   "sablefinder.ui.search.dimension": "Match Dimension",
+  "sablefinder.ui.search.dimensions": "Dimensions",
   "sablefinder.ui.search.dimension.select": "Select dimension...",
   "sablefinder.ui.search.dimension.none": "No dimensions available"
 }
