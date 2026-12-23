@@ -26,8 +26,14 @@
   "sablefinder.ui.untitled": "Untitled Contraption (%s)",
   "sablefinder.ui.index": "%s/%s",
   "sablefinder.ui.found": "§7Found: §f%s",
+
   "sablefinder.ui.simulated_actions": "§6Simulated Actions",
   "sablefinder.ui.simulated": "§6Simulated",
+
+  "sablefinder.ui.aeroclaims": "Aeroclaims",
+  "sablefinder.ui.aeroclaims.owner": "§6Owner Username:",
+  "sablefinder.ui.aeroclaims.owner_uuid": "§6Owner UUID:",
+
   "sablefinder.ui.button.lock_contraption": "Lock Contraption",
   "sablefinder.ui.button.unlock_contraption": "Unlock Contraption",
   "sablefinder.ui.coming_soon": "Coming Soon!",

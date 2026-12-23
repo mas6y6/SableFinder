@@ -1,4 +1,4 @@
-package com.mas6y6.sablefinder.simulated;
+package com.mas6y6.sablefinder.compat;
 
 import com.mas6y6.sablefinder.SableFinder;
 import com.mas6y6.sablefinder.mixininterface.ISFPhysicsStaffServerHandler;
@@ -34,7 +34,7 @@ public class SimulatedCompat {
         return Optional.of(INSTANCE);
     }
 
-    public static boolean isSimulatedInstalled() {
+    public static boolean isInstalled() {
         try {
             Class.forName("dev.simulated_team.simulated.Simulated");
         } catch (ClassNotFoundException e) {

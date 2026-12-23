@@ -2,11 +2,11 @@ package com.mas6y6.sablefinder.client;
 
 import com.mas6y6.sablefinder.Keybinds;
 import com.mas6y6.sablefinder.SableFinderClient;
+import com.mas6y6.sablefinder.compat.AeroClaimsCompat;
 import com.mas6y6.sablefinder.config.ConfigClient;
 import com.mas6y6.sablefinder.networking.DeleteContraptionPacket;
 import com.mas6y6.sablefinder.sable.SableContraptionData;
-import com.mas6y6.sablefinder.search.BlockSearchMethod;
-import com.mas6y6.sablefinder.simulated.SimulatedCompat;
+import com.mas6y6.sablefinder.compat.SimulatedCompat;
 import com.mas6y6.sablefinder.utils.TagFormatter;
 import dev.ryanhcode.sable.companion.math.BoundingBox3d;
 import dev.ryanhcode.sable.companion.math.Pose3d;
@@ -460,7 +460,7 @@ public class SableFinderScreen extends BaseOwoScreen<FlowLayout> {
     }
 
     private static boolean isSimulatedInstalled() {
-        return SimulatedCompat.isSimulatedInstalled();
+        return SimulatedCompat.isInstalled();
     }
 
     private void toggleSortDirection() {
@@ -1176,14 +1176,26 @@ public class SableFinderScreen extends BaseOwoScreen<FlowLayout> {
                 data.isLoaded() ? "sablefinder.ui.true" : "sablefinder.ui.false"
         )));
 
-        if (SimulatedCompat.isSimulatedInstalled()) {
+        if (SimulatedCompat.isInstalled()) {
             row.child(Components.spacer(5));
             row.child(Components.label(Component.translatable("sablefinder.ui.simulated")));
             row.child(Components.label(Component.translatable("sablefinder.ui.islocked")));
             lockedDetailLabel = Components.label(Component.translatable(
-                    data.isLocked() ? "sablefinder.ui.true" : "sablefinder.ui.false"
+                    data.extraData().simulatedData().locked() ? "sablefinder.ui.true" : "sablefinder.ui.false"
             ));
             row.child(lockedDetailLabel);
+        }
+
+        if (AeroClaimsCompat.isInstalled()) {
+            row.child(Components.spacer(5));
+            row.child(Components.label(Component.translatable("sablefinder.ui.aeroclaims")));
+            row.child(Components.label(Component.translatable("sablefinder.ui.aeroclaims.owner")));
+
+            // TODO: Add Aeroclaims owner name
+
+            row.child(Components.label(Component.translatable("sablefinder.ui.aeroclaims.owner_uuid")));
+
+            // TODO: Add Aeroclaims owner name
         }
 
         card.child(row);
@@ -1253,12 +1265,16 @@ public class SableFinderScreen extends BaseOwoScreen<FlowLayout> {
                 }
         ));
 
-        if (SimulatedCompat.isSimulatedInstalled()) {
+        if (SimulatedCompat.isInstalled()) {
             card.child(Components.spacer(5));
             card.child(OwoUtils.wrappingLabel(Component.translatable("sablefinder.ui.simulated_actions")));
 
+            // The captured `data` is immutable, so track the lock state mutably; otherwise every
+            // click after the first recomputes from the original value and re-sends the same action.
+            final AtomicBoolean lockedState = new AtomicBoolean(data.extraData().simulatedData().locked());
+
             var lockbutton = OwoUtils.fullWidthButton(
-                    Component.translatable(data.isLocked()
+                    Component.translatable(lockedState.get()
                             ? "sablefinder.ui.button.unlock_contraption"
                             : "sablefinder.ui.button.lock_contraption"),
                     button -> {
@@ -1270,7 +1286,7 @@ public class SableFinderScreen extends BaseOwoScreen<FlowLayout> {
 
                         button.active = false;
 
-                        SableContraptionClient.setLocked(data.uuid(), !data.isLocked())
+                        SableContraptionClient.setLocked(data.uuid(), !lockedState.get())
                                 .whenComplete((updated, error) -> onMainThread(() -> {
                                     button.active = true;
 
@@ -1278,22 +1294,25 @@ public class SableFinderScreen extends BaseOwoScreen<FlowLayout> {
                                         return;
                                     }
 
+                                    final boolean nowLocked = updated.extraData().simulatedData().locked();
+                                    lockedState.set(nowLocked);
+
                                     // Flip the details-card lock text without rebuilding the view.
                                     if (lockedDetailLabel != null) {
                                         lockedDetailLabel.text(Component.translatable(
-                                                updated.isLocked() ? "sablefinder.ui.true" : "sablefinder.ui.false"
+                                                nowLocked ? "sablefinder.ui.true" : "sablefinder.ui.false"
                                         ));
                                     }
 
                                     // Flip the button label to match the new state.
                                     button.setMessage(Component.translatable(
-                                            updated.isLocked()
+                                            nowLocked
                                                     ? "sablefinder.ui.button.unlock_contraption"
                                                     : "sablefinder.ui.button.lock_contraption"
                                     ));
 
                                     // Keep the list row's lock icon in sync without a full refresh.
-                                    updateListRowLock(data.uuid(), updated.isLocked());
+                                    updateListRowLock(data.uuid(), nowLocked);
                                 }));
                     }
             );

@@ -3,7 +3,7 @@ package com.mas6y6.sablefinder.sable;
 import com.mas6y6.sablefinder.SableFinder;
 import com.mas6y6.sablefinder.config.ConfigServer;
 import com.mas6y6.sablefinder.networking.ClientToastMessagePacket;
-import com.mas6y6.sablefinder.simulated.SimulatedCompat;
+import com.mas6y6.sablefinder.compat.SimulatedCompat;
 import dev.ryanhcode.sable.api.SubLevelHelper;
 import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
 import dev.ryanhcode.sable.companion.math.Pose3d;
@@ -17,6 +17,7 @@ import dev.ryanhcode.sable.sublevel.storage.holding.SavedSubLevelPointer;
 import dev.ryanhcode.sable.sublevel.storage.holding.SubLevelHoldingChunk;
 import dev.ryanhcode.sable.sublevel.storage.holding.SubLevelHoldingChunkMap;
 import dev.ryanhcode.sable.sublevel.storage.region.SubLevelRegionFile;
+import dev.ryanhcode.sable.sublevel.storage.region.SubLevelStorageFile;
 import dev.ryanhcode.sable.sublevel.storage.serialization.SubLevelData;
 import dev.ryanhcode.sable.sublevel.storage.serialization.SubLevelSerializer;
 import dev.ryanhcode.sable.sublevel.storage.serialization.SubLevelStorage;
@@ -35,6 +36,7 @@ import org.joml.Vector3d;
 import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -156,13 +158,30 @@ public class SableUtils {
     public static @NotNull CompletableFuture<List<SableContraptionData>> getAllContraptionsAsync(
             @NotNull MinecraftServer server, AtomicBoolean cancelled, Optional<ServerPlayer> player,
             @Nullable Consumer<Integer> progress) {
-        // Sable's SubLevelStorage cache is not thread-safe, so storage reads must run on the
-        // server thread. To avoid stalling the tick, the scan is batched across server ticks.
+        // Sable's SubLevelStorage caches are not thread-safe, so the disk read runs on a worker
+        // thread using its own file handles; plan capture and result merging stay on the server thread.
         final CompletableFuture<List<SableContraptionData>> future = new CompletableFuture<>();
         server.execute(() -> {
             try {
                 final List<LevelScan> plan = buildScanPlan(server, player);
-                scanContraptionsBatched(server, plan, cancelled, player, progress, future);
+                SCAN_EXECUTOR.submit(() -> {
+                    try {
+                        final List<List<StoredSubLevelRecord>> perLevel = new ArrayList<>(plan.size());
+                        for (final LevelScan scan : plan) {
+                            checkCancelled(cancelled, player);
+                            perLevel.add(readStoredSubLevels(scan.storage(), cancelled, player, progress));
+                        }
+                        server.execute(() -> {
+                            try {
+                                future.complete(mergeScanned(perLevel, plan, cancelled, player, progress));
+                            } catch (Throwable t) {
+                                future.completeExceptionally(t);
+                            }
+                        });
+                    } catch (Throwable t) {
+                        future.completeExceptionally(t);
+                    }
+                });
             } catch (Throwable t) {
                 future.completeExceptionally(t);
             }
@@ -223,7 +242,7 @@ public class SableUtils {
     private static @NotNull List<LevelScan> buildScanPlan(@NotNull MinecraftServer server, Optional<ServerPlayer> player) {
         final List<LevelScan> plan = new ArrayList<>();
 
-        final Set<UUID> lockedUuids = SimulatedCompat.isSimulatedInstalled()
+        final Set<UUID> lockedUuids = SimulatedCompat.isInstalled()
                 ? SimulatedCompat.getInstance().orElseThrow().getLockedContraptions(server)
                 : Set.of();
 
@@ -444,66 +463,10 @@ public class SableUtils {
         return list;
     }
 
-    private static final int SCAN_BUDGET_PER_TICK = 1;
-
-    /** Batches the scan across server ticks so Sable storage access stays thread-safe without stalling. */
-    private static void scanContraptionsBatched(@NotNull MinecraftServer server,
-                                                @NotNull List<LevelScan> plan,
-                                                @Nullable AtomicBoolean cancelled,
-                                                Optional<ServerPlayer> player,
-                                                @Nullable Consumer<Integer> progress,
-                                                @NotNull CompletableFuture<List<SableContraptionData>> future) {
-        final List<SableContraptionData> list = new ArrayList<>();
-        final int[] levelIndex = {0};
-        final Map<UUID, SubLevelData> live = new LinkedHashMap<>();
-        final Set<UUID> removed = new HashSet<>();
-        final StoredSubLevelCursor[] cursor = {null};
-
-        final Runnable[] step = new Runnable[1];
-        step[0] = () -> {
-            try {
-                int budget = SCAN_BUDGET_PER_TICK;
-                while (budget > 0) {
-                    checkCancelled(cancelled, player);
-                    if (levelIndex[0] >= plan.size()) {
-                        future.complete(list);
-                        return;
-                    }
-
-                    final LevelScan scan = plan.get(levelIndex[0]);
-                    if (cursor[0] == null) {
-                        cursor[0] = openStoredSubLevelCursor(scan.storage());
-                        live.clear();
-                        live.putAll(scan.liveSubLevels());
-                        removed.clear();
-                        removed.addAll(scan.removedUuids());
-                    }
-
-                    final StoredSubLevelCursor c = cursor[0];
-                    while (budget > 0 && c.next(player)) {
-                        budget--;
-                        final StoredSubLevelRecord rec = c.current();
-                        if (rec != null) {
-                            appendStoredRecord(list, scan, live, removed, rec.chunkPos(), rec.pointer(), rec.data(), rec.fileName(), progress);
-                        }
-                    }
-
-                    if (!c.hasMore()) {
-                        appendRemainingLive(list, scan, live, removed, cancelled, player);
-                        cursor[0] = null;
-                        levelIndex[0]++;
-                    } else {
-                        break; // budget exhausted mid-level; continue next tick
-                    }
-                }
-
-                server.execute(step[0]);
-            } catch (Throwable t) {
-                future.completeExceptionally(t);
-            }
-        };
-
-        step[0].run();
+    /** Builds the extra data for a scanned contraption; lock lives in SimulatedData and must not be null. */
+    private static ExtraSableContraptionData extraDataFor(final boolean locked) {
+        return ExtraSableContraptionData.create()
+                .withSimulatedData(new ExtraSableContraptionData.SimulatedData(locked));
     }
 
     private static void appendStoredRecord(@NotNull List<SableContraptionData> list,
@@ -538,8 +501,8 @@ public class SableUtils {
                 scan.level(),
                 fileName,
                 scan.loadedUuids().contains(chosen.uuid()),
-                scan.lockedUuids().contains(chosen.uuid()),
                 true,
+                extraDataFor(scan.lockedUuids().contains(chosen.uuid())),
                 global
         ));
 
@@ -564,7 +527,9 @@ public class SableUtils {
                     scan.level(),
                     null,
                     scan.loadedUuids().contains(data.uuid()),
-                    scan.lockedUuids().contains(data.uuid())
+                    true,
+                    extraDataFor(scan.lockedUuids().contains(data.uuid())),
+                    null
             ));
         }
     }
@@ -572,92 +537,137 @@ public class SableUtils {
     private record StoredSubLevelRecord(@NotNull ChunkPos chunkPos, @NotNull SavedSubLevelPointer pointer,
                                         @NotNull SubLevelData data, @NotNull String fileName) {}
 
-    private static final class StoredSubLevelCursor {
-        private final SubLevelStorage storage;
-        private final File[] regionFiles;
-        private int regionIdx = 0;
-        private int localX = 0;
-        private int localZ = 0;
-        private int pointerIdx = 0;
-        private String fileName = "";
-        private int regionX = 0;
-        private int regionZ = 0;
-        private ChunkPos chunkPos = null;
-        private List<SavedSubLevelPointer> pointers = List.of();
-        private StoredSubLevelRecord current = null;
-        private boolean hasMore = true;
+    /**
+     * Reads every stored sub-level of one level's storage on the calling (worker) thread using its
+     * own file handles, so Sable's non-thread-safe SubLevelStorage caches are never touched.
+     */
+    private static @NotNull List<StoredSubLevelRecord> readStoredSubLevels(
+            @NotNull SubLevelStorage storage,
+            @Nullable AtomicBoolean cancelled,
+            Optional<ServerPlayer> player,
+            @Nullable Consumer<Integer> progress) {
+        final Path folder = storage.getFolder();
+        final File[] regionFiles = folder.toFile().listFiles((dir, name) -> name.endsWith(SubLevelRegionFile.FILE_EXTENSION));
+        final List<StoredSubLevelRecord> records = new ArrayList<>();
 
-        private StoredSubLevelCursor(SubLevelStorage storage, File[] regionFiles) {
-            this.storage = storage;
-            this.regionFiles = regionFiles != null ? regionFiles : new File[0];
-            this.hasMore = this.regionFiles.length > 0;
+        if (regionFiles == null) {
+            return records;
         }
 
-        boolean hasMore() { return hasMore; }
-        StoredSubLevelRecord current() { return current; }
+        for (final File regionFile : regionFiles) {
+            checkCancelled(cancelled, player);
 
-        boolean next(Optional<ServerPlayer> player) {
-            current = null;
-            while (regionIdx < regionFiles.length) {
-                final File regionFile = regionFiles[regionIdx];
-                if (pointers.isEmpty() && localX == 0 && localZ == 0 && pointerIdx == 0) {
-                    fileName = regionFile.getName();
-                    final String withoutExtension = fileName.substring(0, fileName.length() - SubLevelRegionFile.FILE_EXTENSION.length());
-                    final String[] parts = withoutExtension.split("\\.");
-                    if (parts.length == 3) {
-                        try {
-                            regionX = Integer.parseInt(parts[1]);
-                            regionZ = Integer.parseInt(parts[2]);
-                        } catch (final NumberFormatException e) {
-                            regionIdx++; continue;
-                        }
-                    } else {
-                        regionIdx++; continue;
-                    }
-                }
-
-                while (localX < SubLevelRegionFile.SIDE_LENGTH) {
-                    while (localZ < SubLevelRegionFile.SIDE_LENGTH) {
-                        if (chunkPos == null) {
-                            chunkPos = new ChunkPos(
-                                    regionX * SubLevelRegionFile.SIDE_LENGTH + localX,
-                                    regionZ * SubLevelRegionFile.SIDE_LENGTH + localZ
-                            );
-                            final SubLevelHoldingChunk holdingChunk = storage.attemptLoadHoldingChunk(chunkPos);
-                            pointers = holdingChunk == null ? List.of() : new ArrayList<>(holdingChunk.getSubLevelPointers());
-                            pointerIdx = 0;
-                        }
-
-                        while (pointerIdx < pointers.size()) {
-                            final SavedSubLevelPointer pointer = pointers.get(pointerIdx++);
-                            final SubLevelData data = storage.attemptLoadSubLevel(chunkPos, pointer);
-                            if (data == null) continue;
-                            current = new StoredSubLevelRecord(chunkPos, pointer, data, fileName);
-                            return true;
-                        }
-
-                        // finished this chunk
-                        chunkPos = null;
-                        pointers = List.of();
-                        pointerIdx = 0;
-                        localZ++;
-                    }
-                    localZ = 0;
-                    localX++;
-                }
-
-                // finished region
-                localX = 0; localZ = 0; chunkPos = null; pointers = List.of(); pointerIdx = 0;
-                regionIdx++;
+            final String fileName = regionFile.getName();
+            final String withoutExtension = fileName.substring(0, fileName.length() - SubLevelRegionFile.FILE_EXTENSION.length());
+            final String[] parts = withoutExtension.split("\\.");
+            if (parts.length != 3) {
+                continue;
             }
-            hasMore = false;
-            return false;
+
+            final int regionX;
+            final int regionZ;
+            try {
+                regionX = Integer.parseInt(parts[1]);
+                regionZ = Integer.parseInt(parts[2]);
+            } catch (final NumberFormatException e) {
+                continue;
+            }
+
+            final String regionPrefix = "r." + regionX + "." + regionZ;
+            final Map<Short, SubLevelStorageFile> openStorage = new HashMap<>();
+
+            try (final SubLevelRegionFile region = new SubLevelRegionFile(
+                    folder.resolve(fileName), folder.resolve(regionPrefix + ".r"))) {
+                for (int localX = 0; localX < SubLevelRegionFile.SIDE_LENGTH; localX++) {
+                    for (int localZ = 0; localZ < SubLevelRegionFile.SIDE_LENGTH; localZ++) {
+                        final ChunkPos chunkPos = new ChunkPos(
+                                regionX * SubLevelRegionFile.SIDE_LENGTH + localX,
+                                regionZ * SubLevelRegionFile.SIDE_LENGTH + localZ
+                        );
+
+                        final SubLevelHoldingChunk holdingChunk = region.read(chunkPos);
+                        if (holdingChunk == null) {
+                            continue;
+                        }
+
+                        for (final SavedSubLevelPointer pointer : holdingChunk.getSubLevelPointers()) {
+                            SubLevelStorageFile storageFile = openStorage.get(pointer.storageIndex());
+                            if (storageFile == null) {
+                                try {
+                                    storageFile = new SubLevelStorageFile(
+                                            folder.resolve(regionPrefix + "." + pointer.storageIndex() + SubLevelStorageFile.FILE_EXTENSION),
+                                            folder.resolve(regionPrefix + "." + pointer.storageIndex() + ".s"));
+                                    openStorage.put(pointer.storageIndex(), storageFile);
+                                } catch (final IOException e) {
+                                    SableFinder.LOGGER.warn("Failed to open sub-level storage file for {} in {}", pointer, fileName, e);
+                                    continue;
+                                }
+                            }
+                            readStoredRecord(records, storageFile, pointer, chunkPos, fileName, progress);
+                        }
+                    }
+                }
+            } catch (final IOException e) {
+                SableFinder.LOGGER.warn("Failed to read sub-level region file {}", regionFile, e);
+            } finally {
+                for (final SubLevelStorageFile storageFile : openStorage.values()) {
+                    try {
+                        storageFile.close();
+                    } catch (final IOException ignored) {
+                    }
+                }
+            }
+        }
+
+        return records;
+    }
+
+    private static void readStoredRecord(@NotNull List<StoredSubLevelRecord> records, @NotNull SubLevelStorageFile storageFile,
+                                         @NotNull SavedSubLevelPointer pointer, @NotNull ChunkPos chunkPos,
+                                         @NotNull String fileName, @Nullable Consumer<Integer> progress) {
+        try {
+            final CompoundTag tag = storageFile.read(pointer.subLevelIndex());
+            if (tag == null) {
+                return;
+            }
+            final SubLevelData data = SubLevelSerializer.fromData(tag);
+            if (data == null) {
+                return;
+            }
+            records.add(new StoredSubLevelRecord(chunkPos, pointer, data, fileName));
+            if (progress != null) {
+                progress.accept(records.size());
+            }
+        } catch (final IOException e) {
+            SableFinder.LOGGER.warn("Failed to read stored sub-level {} in {}", pointer, fileName, e);
         }
     }
 
-    private static @NotNull StoredSubLevelCursor openStoredSubLevelCursor(@NotNull SubLevelStorage storage) {
-        final File[] regionFiles = storage.getFolder().toFile().listFiles((dir, name) -> name.endsWith(SubLevelRegionFile.FILE_EXTENSION));
-        return new StoredSubLevelCursor(storage, regionFiles);
+    /** Merges the worker-thread read records with the server-thread plan snapshots. */
+    private static @NotNull List<SableContraptionData> mergeScanned(
+            @NotNull List<List<StoredSubLevelRecord>> perLevel,
+            @NotNull List<LevelScan> plan,
+            @Nullable AtomicBoolean cancelled,
+            Optional<ServerPlayer> player,
+            @Nullable Consumer<Integer> progress) {
+        final List<SableContraptionData> list = new ArrayList<>();
+
+        for (int i = 0; i < plan.size(); i++) {
+            final LevelScan scan = plan.get(i);
+            checkCancelled(cancelled, player);
+
+            final Map<UUID, SubLevelData> live = new LinkedHashMap<>(scan.liveSubLevels());
+            final Set<UUID> removed = new HashSet<>(scan.removedUuids());
+
+            for (final StoredSubLevelRecord rec : perLevel.get(i)) {
+                checkCancelled(cancelled, player);
+                appendStoredRecord(list, scan, live, removed, rec.chunkPos(), rec.pointer(), rec.data(), rec.fileName(), progress);
+            }
+
+            appendRemainingLive(list, scan, live, removed, cancelled, player);
+        }
+
+        return list;
     }
 
     private static void checkCancelled(@Nullable AtomicBoolean cancelled, Optional<ServerPlayer> player) {
@@ -685,7 +695,6 @@ public class SableUtils {
             contraptionTag.putString("name", contraption.displayName() != null ? contraption.displayName() : "");
             contraptionTag.putString("dimension", contraption.dimension() != null ? contraption.dimension().location().toString() : "");
             contraptionTag.putBoolean("is_loaded", contraption.isLoaded());
-            contraptionTag.putBoolean("is_locked", contraption.isLocked());
 
             list.add(contraptionTag);
         });

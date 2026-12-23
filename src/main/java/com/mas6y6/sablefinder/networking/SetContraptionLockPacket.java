@@ -2,9 +2,10 @@ package com.mas6y6.sablefinder.networking;
 
 import com.mas6y6.sablefinder.SableFinder;
 import com.mas6y6.sablefinder.mixininterface.ISFPhysicsStaffServerHandler;
+import com.mas6y6.sablefinder.sable.ExtraSableContraptionData;
 import com.mas6y6.sablefinder.sable.SableContraptionData;
 import com.mas6y6.sablefinder.sable.SableUtils;
-import com.mas6y6.sablefinder.simulated.SimulatedCompat;
+import com.mas6y6.sablefinder.compat.SimulatedCompat;
 import io.netty.buffer.ByteBuf;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.network.codec.ByteBufCodecs;
@@ -16,6 +17,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 import org.jetbrains.annotations.NotNull;
 
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -54,7 +56,7 @@ public record SetContraptionLockPacket(UUID requestId, UUID contraptionId, boole
 
             final MinecraftServer server = player.serverLevel().getServer();
 
-            if (!SimulatedCompat.isSimulatedInstalled()) {
+            if (!SimulatedCompat.isInstalled()) {
                 SableFinder.LOGGER.warn("Cannot {} contraption {}: Simulated is not installed on this server",
                         packet.locked() ? "lock" : "unlock", packet.contraptionId());
             } else {
@@ -83,7 +85,12 @@ public record SetContraptionLockPacket(UUID requestId, UUID contraptionId, boole
                     // Lock only flips the locked flag; everything else stays the same. Override the
                     // cached value so the reply (and the server record cache) stay current without
                     // rescanning storage.
-                    final SableContraptionData updated = contraption.withLocked(packet.locked());
+                    final ExtraSableContraptionData extraData = contraption.extraData();
+                    final ExtraSableContraptionData updatedExtraData = extraData.withSimulatedData(
+                            Objects.requireNonNull(extraData.simulatedData())
+                                    .withLocked(packet.locked())
+                    );
+                    final SableContraptionData updated = contraption.withExtraData(updatedExtraData);
                     SableUtils.updateCachedContraption(updated);
 
                     server.execute(() -> iPayloadContext.reply(new SableContraptionResponsePacket(packet.requestId(), updated)));
