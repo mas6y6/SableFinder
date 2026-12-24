@@ -13,7 +13,9 @@ import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -76,7 +78,9 @@ public class Commands {
                                 .then(net.minecraft.commands.Commands.literal("scan")
                                         .executes(ctx -> executeRepair(ctx, false)))
                                 .then(net.minecraft.commands.Commands.literal("apply")
-                                        .executes(ctx -> executeRepair(ctx, true)))
+                                        .executes(Commands::executeRepairPrompt)
+                                        .then(net.minecraft.commands.Commands.literal("confirm")
+                                                .executes(ctx -> executeRepair(ctx, true))))
                                 .then(net.minecraft.commands.Commands.literal("inspect")
                                         .then(
                                                 argument("uuid", StringArgumentType.string())
@@ -254,6 +258,23 @@ public class Commands {
             context.getSource().sendFailure(Component.literal("§7[§6SableFinder§7]§r Inspect failed: " + e.getMessage()));
             return 0;
         }
+    }
+
+    /** Warns that apply mutates storage and asks for a clickable confirmation before running. */
+    private static int executeRepairPrompt(@NotNull CommandContext<CommandSourceStack> context) {
+        context.getSource().sendSuccess(
+                () -> Component.translatable("sablefinder.message.repair.apply_warning"),
+                false
+        );
+        context.getSource().sendSuccess(
+                () -> Component.translatable("sablefinder.message.repair.confirm_button")
+                        .withStyle(style -> style
+                                .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/sablefinder repair apply confirm"))
+                                .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT,
+                                        Component.translatable("sablefinder.message.repair.confirm_hover")))),
+                false
+        );
+        return 1;
     }
 
     private static int executeRepair(@NotNull CommandContext<CommandSourceStack> context, boolean apply) {
