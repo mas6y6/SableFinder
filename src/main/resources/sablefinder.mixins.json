@@ -4,9 +4,11 @@
   "package": "com.mas6y6.sablefinder.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
-    "accesors.PhysicsStaffLockAccessor",
-    "PhysicsStaffServerHandlerMixin",
-    "NeoOwoNetworkingMixin"
+    "NeoOwoNetworkingMixin",
+    "SableContainerInitializeMixin",
+    "aeroclaims.RegisteredSublevelManagerAccessor",
+    "simulated.PhysicsStaffLockAccessor",
+    "simulated.PhysicsStaffServerHandlerMixin"
   ],
   "injectors": {
     "defaultRequire": 1

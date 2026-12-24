@@ -1,17 +1,17 @@
-package com.mas6y6.sablefinder.client;
+package com.mas6y6.sablefinder.client.screen;
 
+import com.mas6y6.sablefinder.SableFinderClient;
+import com.mas6y6.sablefinder.client.ClientPayloadHandler;
+import com.mas6y6.sablefinder.client.SableContraptionClient;
+import com.mas6y6.sablefinder.client.SearchRequest;
+import com.mas6y6.sablefinder.networking.SearchFiltersDataResponsePacket;
 import com.mas6y6.sablefinder.search.BlockFilter;
 import com.mas6y6.sablefinder.search.BlockSearchMethod;
 import com.mas6y6.sablefinder.search.SearchEngine;
 import com.mas6y6.sablefinder.search.SearchFilters;
 import com.mas6y6.sablefinder.search.TextSearchMethod;
 import io.wispforest.owo.ui.base.BaseOwoScreen;
-import io.wispforest.owo.ui.component.BlockComponent;
-import io.wispforest.owo.ui.component.ButtonComponent;
-import io.wispforest.owo.ui.component.CheckboxComponent;
-import io.wispforest.owo.ui.component.Components;
-import io.wispforest.owo.ui.component.LabelComponent;
-import io.wispforest.owo.ui.component.TextBoxComponent;
+import io.wispforest.owo.ui.component.*;
 import io.wispforest.owo.ui.container.Containers;
 import io.wispforest.owo.ui.container.FlowLayout;
 import io.wispforest.owo.ui.container.ScrollContainer;
@@ -23,6 +23,9 @@ import io.wispforest.owo.ui.core.Surface;
 import io.wispforest.owo.ui.core.VerticalAlignment;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.StringTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.block.Block;
@@ -51,6 +54,7 @@ public class SearchScreen extends BaseOwoScreen<FlowLayout> {
             String uuid,
             boolean useBlockSize,
             BlockSearchMethod blockSearchMethod,
+            LinkedHashSet<String> selectedDimensions,
             String blockSizeMin,
             String blockSizeMax,
             boolean useBlocks,
@@ -73,11 +77,18 @@ public class SearchScreen extends BaseOwoScreen<FlowLayout> {
             Components.checkbox(Component.translatable("sablefinder.ui.search.uuid"));
     private final TextBoxComponent uuidBox = Components.textBox(Sizing.fill());
 
+    private final LinkedHashSet<String> availableDimensions = new LinkedHashSet<>();
+    private final LinkedHashSet<String> selectedDimensions = new LinkedHashSet<>();
+    private final LinkedHashMap<String, CheckboxComponent> dimensionCheckboxMap = new LinkedHashMap<>();
+    private FlowLayout dimensionCheckboxList;
+
     private BlockSearchMethod blockSearchMethod = BlockSearchMethod.AT_LEAST_OR_EQUAL;
+
     private final CheckboxComponent useBlockSizeCheckbox =
             Components.checkbox(Component.translatable("sablefinder.ui.search.block_size"));
     private final ButtonComponent blockSizeMethodButton =
             Components.button(Component.empty(), this::cycleBlockSearchMethod);
+
     private final TextBoxComponent blockSizeBox = Components.textBox(Sizing.fill());
     private final TextBoxComponent blockSizeMaxBox = Components.textBox(Sizing.fill());
 
@@ -115,8 +126,11 @@ public class SearchScreen extends BaseOwoScreen<FlowLayout> {
     private boolean searching;
     private @Nullable SearchRequest activeSearch;
 
-    public SearchScreen(SableFinderScreen parent) {
+    private final SearchFiltersDataResponsePacket filtersData;
+
+    public SearchScreen(SableFinderScreen parent, SearchFiltersDataResponsePacket filtersData) {
         this.parent = parent;
+        this.filtersData = filtersData;
         configureComponents();
         loadConfig();
     }
@@ -145,6 +159,36 @@ public class SearchScreen extends BaseOwoScreen<FlowLayout> {
         useUuidCheckbox.onChanged(checked -> onFilterToggled());
         uuidBox.onChanged().subscribe(value -> onFilterToggled());
         useBlockSizeCheckbox.onChanged(checked -> onFilterToggled());
+        dimensionCheckboxList = Containers.verticalFlow(Sizing.fill(100), Sizing.content());
+        dimensionCheckboxList.gap(2);
+
+        final var dims = filtersData.data().getList("dimensions", Tag.TAG_STRING);
+        dims.forEach(value -> {
+            if (value instanceof StringTag dim) {
+                final String dimensionId = dim.getAsString();
+                availableDimensions.add(dimensionId);
+                selectedDimensions.add(dimensionId);
+
+                final CheckboxComponent checkbox = Components.checkbox(Component.literal(dimensionId));
+                checkbox.checked(true);
+                checkbox.onChanged(checked -> {
+                    if (checked) {
+                        selectedDimensions.add(dimensionId);
+                    } else {
+                        selectedDimensions.remove(dimensionId);
+                    }
+                    onFilterToggled();
+                });
+
+                dimensionCheckboxMap.put(dimensionId, checkbox);
+                dimensionCheckboxList.child(checkbox);
+            }
+        });
+
+        if (availableDimensions.isEmpty()) {
+            dimensionCheckboxList.child(Components.label(Component.translatable("sablefinder.ui.search.dimension.none")));
+        }
+
         blockSizeBox.onChanged().subscribe(value -> onFilterToggled());
         blockSizeMaxBox.onChanged().subscribe(value -> onFilterToggled());
         useBlocksCheckbox.onChanged(checked -> onFilterToggled());
@@ -159,6 +203,21 @@ public class SearchScreen extends BaseOwoScreen<FlowLayout> {
         useUuidCheckbox.checked(savedConfig.useUuid());
         uuidBox.text(savedConfig.uuid());
         useBlockSizeCheckbox.checked(savedConfig.useBlockSize());
+
+        selectedDimensions.clear();
+        if (savedConfig.selectedDimensions() == null || savedConfig.selectedDimensions().isEmpty()) {
+            selectedDimensions.addAll(availableDimensions);
+            dimensionCheckboxMap.values().forEach(checkbox -> checkbox.checked(true));
+        } else {
+            for (String dimensionId : availableDimensions) {
+                final boolean checked = savedConfig.selectedDimensions().contains(dimensionId);
+                dimensionCheckboxMap.get(dimensionId).checked(checked);
+                if (checked) {
+                    selectedDimensions.add(dimensionId);
+                }
+            }
+        }
+
         setBlockSearchMethod(savedConfig.blockSearchMethod());
         blockSizeBox.text(savedConfig.blockSizeMin());
         blockSizeMaxBox.text(savedConfig.blockSizeMax());
@@ -176,6 +235,9 @@ public class SearchScreen extends BaseOwoScreen<FlowLayout> {
                 uuidBox.getValue(),
                 useBlockSizeCheckbox.selected(),
                 blockSearchMethod,
+
+                new LinkedHashSet<>(selectedDimensions),
+
                 blockSizeBox.getValue(),
                 blockSizeMaxBox.getValue(),
                 useBlocksCheckbox.selected(),
@@ -271,6 +333,11 @@ public class SearchScreen extends BaseOwoScreen<FlowLayout> {
         uuidCard.child(useUuidCheckbox);
         uuidCard.child(uuidBox);
         filters.child(uuidCard);
+
+        final FlowLayout dimCard = card();
+        dimCard.child(Components.label(Component.translatable("sablefinder.ui.search.dimensions")));
+        dimCard.child(dimensionCheckboxList);
+        filters.child(dimCard);
 
         final FlowLayout sizeCard = card();
         sizeCard.child(useBlockSizeCheckbox);
@@ -669,7 +736,7 @@ public class SearchScreen extends BaseOwoScreen<FlowLayout> {
                         return;
                     }
 
-                    parent.applySearchResults(tag);
+                    parent.showSearchResults(tag);
                     onClose();
                 })
         );
@@ -700,6 +767,10 @@ public class SearchScreen extends BaseOwoScreen<FlowLayout> {
 
         useUuidCheckbox.checked(false);
         uuidBox.text("");
+
+        selectedDimensions.clear();
+        selectedDimensions.addAll(availableDimensions);
+        dimensionCheckboxMap.values().forEach(checkbox -> checkbox.checked(true));
 
         useBlockSizeCheckbox.checked(false);
         setBlockSearchMethod(BlockSearchMethod.AT_LEAST_OR_EQUAL);
@@ -763,6 +834,9 @@ public class SearchScreen extends BaseOwoScreen<FlowLayout> {
                 useUuidCheckbox.selected() && !uuidBox.getValue().isBlank(),
                 uuidBox.getValue(),
 
+                isDimensionFilterActive(),
+                new ArrayList<>(selectedDimensions),
+
                 useBlockSizeCheckbox.selected(),
                 blockSearchMethod,
                 parseInteger(blockSizeBox.getValue()),
@@ -811,11 +885,17 @@ public class SearchScreen extends BaseOwoScreen<FlowLayout> {
                 : Component.translatable("sablefinder.ui.search.results.ready", active));
     }
 
+    /** All dimensions selected means no effective restriction; unchecking some activates the filter. */
+    private boolean isDimensionFilterActive() {
+        return !selectedDimensions.isEmpty() && selectedDimensions.size() < availableDimensions.size();
+    }
+
     private int activeFilterCount() {
         int count = 0;
 
         if (useNameCheckbox.selected() && !nameBox.getValue().isBlank()) count++;
         if (useUuidCheckbox.selected() && !uuidBox.getValue().isBlank()) count++;
+        if (isDimensionFilterActive()) count++;
         if (useBlockSizeCheckbox.selected()) count++;
         if (useBlocksCheckbox.selected() && !selectedBlocks.isEmpty()) count++;
 
@@ -904,3 +984,4 @@ public class SearchScreen extends BaseOwoScreen<FlowLayout> {
         Minecraft.getInstance().setScreen(parent);
     }
 }
+

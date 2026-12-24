@@ -1,11 +1,13 @@
 package com.mas6y6.sablefinder.sable;
 
 import com.mas6y6.sablefinder.SableFinder;
+import com.mas6y6.sablefinder.compat.AeroClaimsCompat;
 import com.mas6y6.sablefinder.config.ConfigServer;
 import com.mas6y6.sablefinder.networking.ClientToastMessagePacket;
-import com.mas6y6.sablefinder.simulated.SimulatedCompat;
+import com.mas6y6.sablefinder.compat.SimulatedCompat;
 import dev.ryanhcode.sable.api.SubLevelHelper;
 import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
+import dev.ryanhcode.sable.companion.math.Pose3d;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import dev.ryanhcode.sable.sublevel.storage.HoldingSubLevel;
@@ -16,6 +18,7 @@ import dev.ryanhcode.sable.sublevel.storage.holding.SavedSubLevelPointer;
 import dev.ryanhcode.sable.sublevel.storage.holding.SubLevelHoldingChunk;
 import dev.ryanhcode.sable.sublevel.storage.holding.SubLevelHoldingChunkMap;
 import dev.ryanhcode.sable.sublevel.storage.region.SubLevelRegionFile;
+import dev.ryanhcode.sable.sublevel.storage.region.SubLevelStorageFile;
 import dev.ryanhcode.sable.sublevel.storage.serialization.SubLevelData;
 import dev.ryanhcode.sable.sublevel.storage.serialization.SubLevelSerializer;
 import dev.ryanhcode.sable.sublevel.storage.serialization.SubLevelStorage;
@@ -25,6 +28,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.players.GameProfileCache;
 import net.minecraft.world.level.ChunkPos;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.jetbrains.annotations.NotNull;
@@ -34,12 +38,14 @@ import org.joml.Vector3d;
 import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 public class SableUtils {
@@ -81,6 +87,69 @@ public class SableUtils {
     private static volatile @NotNull List<UUID> cachedContraptionUuids = List.of();
     private static volatile long cachedContraptionUuidsAt = 0L;
 
+    // Full record cache populated by each successful storage scan. Single-contraption lookups
+    // (UI ping, lock toggle, teleport fallback) read from here instead of rescanning storage.
+    private static volatile @NotNull List<SableContraptionData> cachedContraptions = List.of();
+    private static volatile long cachedContraptionsAt = 0L;
+
+    public static void invalidateContraptionUuidCache() {
+        cachedContraptionUuids = List.of();
+        cachedContraptionUuidsAt = 0L;
+        cachedContraptions = List.of();
+        cachedContraptionsAt = 0L;
+    }
+
+    /** Returns the record cache while it is still fresh, otherwise null. */
+    private static @Nullable List<SableContraptionData> freshContraptionCache() {
+        if (System.currentTimeMillis() - cachedContraptionsAt > ConfigServer.contraptionDataCacheTtlMs()) {
+            return null;
+        }
+        return cachedContraptions;
+    }
+
+    /** Replaces (or adds) a single record in the cache so lock/delete updates stay fresh without a full scan. */
+    public static void updateCachedContraption(@NotNull SableContraptionData data) {
+        List<SableContraptionData> current = cachedContraptions;
+        for (int i = 0; i < current.size(); i++) {
+            if (current.get(i).uuid().equals(data.uuid())) {
+                List<SableContraptionData> updated = new ArrayList<>(current);
+                updated.set(i, data);
+                cachedContraptions = List.copyOf(updated);
+                return;
+            }
+        }
+
+        List<SableContraptionData> updated = new ArrayList<>(current);
+        updated.add(data);
+        cachedContraptions = List.copyOf(updated);
+    }
+
+    /** Removes a single record from the cache (e.g. after deletion). */
+    public static void removeCachedContraption(@NotNull UUID uuid) {
+        List<SableContraptionData> current = cachedContraptions;
+        if (current.stream().noneMatch(c -> c.uuid().equals(uuid))) {
+            return;
+        }
+
+        List<SableContraptionData> updated = new ArrayList<>(current);
+        updated.removeIf(c -> c.uuid().equals(uuid));
+        cachedContraptions = List.copyOf(updated);
+    }
+
+    /**
+     * Looks up one contraption by scanning storage (bypasses the record cache). Used by the
+     * dedicated "reload contraption" button so the user can force-fresh a single contraption
+     * without reloading the whole list.
+     */
+    public static @NotNull CompletableFuture<SableContraptionData> getContraptionFresh(
+            @NotNull MinecraftServer server, UUID uuid, @Nullable Optional<ServerPlayer> player) {
+        return getAllContraptionsAsync(server, null, player)
+                .thenApply(list -> list.stream()
+                        .filter(contraption -> contraption.uuid().equals(uuid))
+                        .findFirst()
+                        .orElse(null));
+    }
+
     public static @NotNull List<SableContraptionData> getAllContraptions(@NotNull MinecraftServer server, Optional<ServerPlayer> player) {
         return scanContraptions(buildScanPlan(server,player),player);
     }
@@ -92,9 +161,43 @@ public class SableUtils {
     public static @NotNull CompletableFuture<List<SableContraptionData>> getAllContraptionsAsync(
             @NotNull MinecraftServer server, AtomicBoolean cancelled, Optional<ServerPlayer> player,
             @Nullable Consumer<Integer> progress) {
-        final List<LevelScan> plan = buildScanPlan(server, player);
-
-        return CompletableFuture.supplyAsync(() -> scanContraptions(plan, cancelled, player, progress), SCAN_EXECUTOR);
+        // Sable's SubLevelStorage caches are not thread-safe, so the disk read runs on a worker
+        // thread using its own file handles; plan capture and result merging stay on the server thread.
+        final CompletableFuture<List<SableContraptionData>> future = new CompletableFuture<>();
+        server.execute(() -> {
+            try {
+                compatPreScanInit();
+                final List<LevelScan> plan = buildScanPlan(server, player);
+                SCAN_EXECUTOR.submit(() -> {
+                    try {
+                        final List<List<StoredSubLevelRecord>> perLevel = new ArrayList<>(plan.size());
+                        for (final LevelScan scan : plan) {
+                            checkCancelled(cancelled, player);
+                            perLevel.add(readStoredSubLevels(scan.storage(), cancelled, player, progress));
+                        }
+                        server.execute(() -> {
+                            try {
+                                future.complete(mergeScanned(perLevel, plan, cancelled, player, progress));
+                            } catch (Throwable t) {
+                                future.completeExceptionally(t);
+                            }
+                        });
+                    } catch (Throwable t) {
+                        future.completeExceptionally(t);
+                    }
+                });
+            } catch (Throwable t) {
+                future.completeExceptionally(t);
+            }
+        });
+        // Cache the completed scan so single-contraption lookups do not rescan storage.
+        future.whenComplete((list, error) -> {
+            if (error == null && list != null) {
+                cachedContraptions = List.copyOf(list);
+                cachedContraptionsAt = System.currentTimeMillis();
+            }
+        });
+        return future;
     }
 
     public static List<UUID> getCachedContraptionUuids(@NotNull MinecraftServer server, Optional<ServerPlayer> player) {
@@ -143,7 +246,7 @@ public class SableUtils {
     private static @NotNull List<LevelScan> buildScanPlan(@NotNull MinecraftServer server, Optional<ServerPlayer> player) {
         final List<LevelScan> plan = new ArrayList<>();
 
-        final Set<UUID> lockedUuids = SimulatedCompat.isSimulatedInstalled()
+        final Set<UUID> lockedUuids = SimulatedCompat.isInstalled()
                 ? SimulatedCompat.getInstance().orElseThrow().getLockedContraptions(server)
                 : Set.of();
 
@@ -161,13 +264,25 @@ public class SableUtils {
             }
 
             final SubLevelHoldingChunkMap holdingChunkMap = container.getHoldingChunkMap();
+            final SubLevelStorage storage = holdingChunkMap.getStorage();
+
+            // Sable removes a contraption from its container immediately but only clears the
+            // stored record on the next save. Capture both the queued pointers and a snapshot
+            // of the occupancy bits so stale records can be hidden until that save happens.
+            final Set<GlobalSavedSubLevelPointer> queuedDeletions = readQueuedDeletions(holdingChunkMap, player);
+            final Set<UUID> removedUuids = removedUuidsFor(queuedDeletions, holdingChunkMap, storage);
+            final BitSet occupiedPlots = (BitSet) container.getOccupancy().clone();
 
             plan.add(new LevelScan(
                     level,
-                    holdingChunkMap.getStorage(),
+                    storage,
                     loadedUuids,
                     lockedUuids,
-                    captureLiveSubLevels(subLevels, holdingChunkMap, player)
+                    captureLiveSubLevels(subLevels, holdingChunkMap, player),
+                    removedUuids,
+                    queuedDeletions,
+                    occupiedPlots,
+                    occupiedPlots.cardinality() > 0
             ));
         }
 
@@ -231,6 +346,91 @@ public class SableUtils {
         return List.of();
     }
 
+    /**
+     * Reads Sable's private pending-deletion set. Entries are pointers whose storage slot will
+     * be cleared on the next save; until then the record is still visible on disk.
+     */
+    private static @NotNull Set<GlobalSavedSubLevelPointer> readQueuedDeletions(
+            @NotNull SubLevelHoldingChunkMap holdingChunkMap, Optional<ServerPlayer> player) {
+        try {
+            final Field field = SubLevelHoldingChunkMap.class.getDeclaredField("queuedDeletion");
+            field.setAccessible(true);
+
+            if (field.get(holdingChunkMap) instanceof Collection<?> queued) {
+                final Set<GlobalSavedSubLevelPointer> deletions = new HashSet<>();
+                for (final Object entry : queued) {
+                    if (entry instanceof GlobalSavedSubLevelPointer pointer) {
+                        deletions.add(pointer);
+                    }
+                }
+                return deletions;
+            }
+        } catch (final ReflectiveOperationException | RuntimeException e) {
+            SableFinder.LOGGER.warn("Unable to read Sable's queued deletions; removed contraptions may appear until the next save", e);
+            report(player, Component.translatable("sablefinder.message.holding_scan_failed"));
+        }
+
+        return Set.of();
+    }
+
+    /** Maps queued deletion pointers back to the UUIDs that must be hidden from scans. */
+    private static @NotNull Set<UUID> removedUuidsFor(
+            @NotNull Set<GlobalSavedSubLevelPointer> queuedDeletions,
+            @NotNull SubLevelHoldingChunkMap holdingChunkMap,
+            @NotNull SubLevelStorage storage) {
+        if (queuedDeletions.isEmpty()) {
+            return Set.of();
+        }
+
+        final Set<UUID> removed = new HashSet<>();
+        for (final GlobalSavedSubLevelPointer pointer : queuedDeletions) {
+            try {
+                final SubLevelData data = storage.attemptLoadSubLevel(pointer.chunkPos(), pointer.local());
+                if (data != null) {
+                    removed.add(data.uuid());
+                }
+            } catch (final RuntimeException e) {
+                SableFinder.LOGGER.warn("Unable to read the queued deletion record at {}", pointer, e);
+            }
+        }
+
+        // The storage slot may already be cleared while the in-memory holding copy survives.
+        for (final HoldingSubLevel holding : readHoldingSubLevels(holdingChunkMap, Optional.empty())) {
+            if (holding.pointer() != null && queuedDeletions.contains(holding.pointer())) {
+                removed.add(holding.data().uuid());
+            }
+        }
+
+        return removed;
+    }
+
+    /**
+     * A removed sub-level has its plot bit cleared by Sable; unloaded ones deliberately keep it
+     * set. Only trust the occupancy snapshot when it actually contains data, so a test world
+     * without Sable's occupancy .dat does not hide every contraption.
+     */
+    private static boolean isRemovedByOccupancy(@NotNull LevelScan scan, @NotNull SubLevelData data) {
+        if (!scan.occupancyReliable()) {
+            return false;
+        }
+
+        final CompoundTag plot = data.fullTag().getCompound("plot");
+        if (!plot.contains("plot_x") || !plot.contains("plot_z")) {
+            return false;
+        }
+
+        try {
+            final ServerSubLevelContainer container = ServerSubLevelContainer.getContainer(scan.level());
+            if (container == null) {
+                return false;
+            }
+            final int index = container.getIndex(plot.getInt("plot_x"), plot.getInt("plot_z"));
+            return index >= 0 && index < scan.occupiedPlots().size() && !scan.occupiedPlots().get(index);
+        } catch (final RuntimeException e) {
+            return false;
+        }
+    }
+
     private static @NotNull ChunkPos chunkPosOf(@NotNull SubLevelData data) {
         final Vector3d position = data.pose().position();
         return new ChunkPos(BlockPos.containing(position.x, position.y, position.z));
@@ -253,42 +453,242 @@ public class SableUtils {
             checkCancelled(cancelled, player);
 
             final Map<UUID, SubLevelData> live = new LinkedHashMap<>(scan.liveSubLevels());
+            final Set<UUID> removed = new HashSet<>(scan.removedUuids());
 
-            forEachStoredSubLevel(scan.storage(), (chunkPos, pointer, data) -> {
+            forEachStoredSubLevel(scan.storage(), (chunkPos, pointer, data, fileName) -> {
                 checkCancelled(cancelled, player);
-
-                final SubLevelData effective = live.remove(data.uuid());
-
-                if (effective != null) {
-                    effective.setOriginLoadedChunk(chunkPos);
-                }
-
-                final SubLevelData chosen = effective != null ? effective : data;
-
-                list.add(SableContraptionData.parse(
-                        chosen,
-                        scan.level(),
-                        scan.loadedUuids().contains(chosen.uuid()),
-                        scan.lockedUuids().contains(chosen.uuid())
-                ));
-
-                if (progress != null && list.size() % PROGRESS_STEP == 0) {
-                    progress.accept(list.size());
-                }
-
+                appendStoredRecord(list, scan, live, removed, chunkPos, pointer, data, fileName, progress);
                 return true;
             }, player);
 
-            for (final SubLevelData data : live.values()) {
-                checkCancelled(cancelled, player);
+            appendRemainingLive(list, scan, live, removed, cancelled, player);
+        }
 
-                list.add(SableContraptionData.parse(
-                        data,
-                        scan.level(),
-                        scan.loadedUuids().contains(data.uuid()),
-                        scan.lockedUuids().contains(data.uuid())
-                ));
+        return list;
+    }
+
+    /** Builds the extra data for a scanned contraption; lock lives in SimulatedData and must not be null. */
+    private static ExtraSableContraptionData extraDataFor(final LevelScan scan, final UUID contraptionUUID) {
+        AtomicReference<ExtraSableContraptionData.AeroClaimsData> aeroClaimsData = new AtomicReference<>(new ExtraSableContraptionData.AeroClaimsData(
+                false, false,0,0, "unknown", "unknown"));;
+
+        AeroClaimsCompat.getInstance().flatMap(compat -> compat.getClaim(contraptionUUID)).ifPresent((claim) -> {
+            var claimOwnerUsername = "unknown";
+
+            assert SableFinder.getServer() != null;
+            GameProfileCache profileCache = SableFinder.getServer().getProfileCache();
+            assert profileCache != null;
+
+            if (!Objects.equals(claim.ownerUUID(), "unknown")) {
+                if (profileCache.get(UUID.fromString(claim.ownerUUID())).isPresent()) {
+                    claimOwnerUsername = SableFinder.getServer().getProfileCache().get(UUID.fromString(claim.ownerUUID())).get().getName();
+                }
             }
+
+            aeroClaimsData.set(new ExtraSableContraptionData.AeroClaimsData(true, true, claim.blocksMax(), claim.blocksUsed(), claim.ownerUUID(), claimOwnerUsername));
+        });
+
+        return ExtraSableContraptionData.create()
+                .withSimulatedData(new ExtraSableContraptionData.SimulatedData(scan.lockedUuids().contains(contraptionUUID)))
+                .withAeroClaimsData(aeroClaimsData.get());
+    }
+
+    private static void appendStoredRecord(@NotNull List<SableContraptionData> list,
+                                           @NotNull LevelScan scan,
+                                           @NotNull Map<UUID, SubLevelData> live,
+                                           @NotNull Set<UUID> removed,
+                                           @NotNull ChunkPos chunkPos,
+                                           @NotNull SavedSubLevelPointer pointer,
+                                           @NotNull SubLevelData data,
+                                           @NotNull String fileName,
+                                           @Nullable Consumer<Integer> progress) {
+        final GlobalSavedSubLevelPointer global = new GlobalSavedSubLevelPointer(
+                chunkPos, pointer.storageIndex(), pointer.subLevelIndex());
+
+        // Deleted by Sable, but the storage slot has not been flushed yet.
+        if (removed.contains(data.uuid())
+                || scan.queuedDeletions().contains(global)
+                || (!scan.loadedUuids().contains(data.uuid()) && isRemovedByOccupancy(scan, data))) {
+            removed.add(data.uuid());
+            live.remove(data.uuid());
+            return;
+        }
+
+        final SubLevelData effective = live.remove(data.uuid());
+        if (effective != null) {
+            effective.setOriginLoadedChunk(chunkPos);
+        }
+
+        final SubLevelData chosen = effective != null ? effective : data;
+        list.add(SableContraptionData.parse(
+                chosen,
+                scan.level(),
+                fileName,
+                scan.loadedUuids().contains(chosen.uuid()),
+                true,
+                extraDataFor(scan,chosen.uuid()),
+                global
+        ));
+
+        if (progress != null && list.size() % PROGRESS_STEP == 0) {
+            progress.accept(list.size());
+        }
+    }
+
+    private static void appendRemainingLive(@NotNull List<SableContraptionData> list,
+                                            @NotNull LevelScan scan,
+                                            @NotNull Map<UUID, SubLevelData> live,
+                                            @NotNull Set<UUID> removed,
+                                            @Nullable AtomicBoolean cancelled,
+                                            Optional<ServerPlayer> player) {
+        for (final SubLevelData data : live.values()) {
+            checkCancelled(cancelled, player);
+            if (removed.contains(data.uuid())) {
+                continue;
+            }
+            list.add(SableContraptionData.parse(
+                    data,
+                    scan.level(),
+                    null,
+                    scan.loadedUuids().contains(data.uuid()),
+                    true,
+                    extraDataFor(scan,data.uuid()),
+                    null
+            ));
+        }
+    }
+
+    private record StoredSubLevelRecord(@NotNull ChunkPos chunkPos, @NotNull SavedSubLevelPointer pointer,
+                                        @NotNull SubLevelData data, @NotNull String fileName) {}
+
+    /**
+     * Reads every stored sub-level of one level's storage on the calling (worker) thread using its
+     * own file handles, so Sable's non-thread-safe SubLevelStorage caches are never touched.
+     */
+    private static @NotNull List<StoredSubLevelRecord> readStoredSubLevels(
+            @NotNull SubLevelStorage storage,
+            @Nullable AtomicBoolean cancelled,
+            Optional<ServerPlayer> player,
+            @Nullable Consumer<Integer> progress) {
+        final Path folder = storage.getFolder();
+        final File[] regionFiles = folder.toFile().listFiles((dir, name) -> name.endsWith(SubLevelRegionFile.FILE_EXTENSION));
+        final List<StoredSubLevelRecord> records = new ArrayList<>();
+
+        if (regionFiles == null) {
+            return records;
+        }
+
+        for (final File regionFile : regionFiles) {
+            checkCancelled(cancelled, player);
+
+            final String fileName = regionFile.getName();
+            final String withoutExtension = fileName.substring(0, fileName.length() - SubLevelRegionFile.FILE_EXTENSION.length());
+            final String[] parts = withoutExtension.split("\\.");
+            if (parts.length != 3) {
+                continue;
+            }
+
+            final int regionX;
+            final int regionZ;
+            try {
+                regionX = Integer.parseInt(parts[1]);
+                regionZ = Integer.parseInt(parts[2]);
+            } catch (final NumberFormatException e) {
+                continue;
+            }
+
+            final String regionPrefix = "r." + regionX + "." + regionZ;
+            final Map<Short, SubLevelStorageFile> openStorage = new HashMap<>();
+
+            try (final SubLevelRegionFile region = new SubLevelRegionFile(
+                    folder.resolve(fileName), folder.resolve(regionPrefix + ".r"))) {
+                for (int localX = 0; localX < SubLevelRegionFile.SIDE_LENGTH; localX++) {
+                    for (int localZ = 0; localZ < SubLevelRegionFile.SIDE_LENGTH; localZ++) {
+                        final ChunkPos chunkPos = new ChunkPos(
+                                regionX * SubLevelRegionFile.SIDE_LENGTH + localX,
+                                regionZ * SubLevelRegionFile.SIDE_LENGTH + localZ
+                        );
+
+                        final SubLevelHoldingChunk holdingChunk = region.read(chunkPos);
+                        if (holdingChunk == null) {
+                            continue;
+                        }
+
+                        for (final SavedSubLevelPointer pointer : holdingChunk.getSubLevelPointers()) {
+                            SubLevelStorageFile storageFile = openStorage.get(pointer.storageIndex());
+                            if (storageFile == null) {
+                                try {
+                                    storageFile = new SubLevelStorageFile(
+                                            folder.resolve(regionPrefix + "." + pointer.storageIndex() + SubLevelStorageFile.FILE_EXTENSION),
+                                            folder.resolve(regionPrefix + "." + pointer.storageIndex() + ".s"));
+                                    openStorage.put(pointer.storageIndex(), storageFile);
+                                } catch (final IOException e) {
+                                    SableFinder.LOGGER.warn("Failed to open sub-level storage file for {} in {}", pointer, fileName, e);
+                                    continue;
+                                }
+                            }
+                            readStoredRecord(records, storageFile, pointer, chunkPos, fileName, progress);
+                        }
+                    }
+                }
+            } catch (final IOException e) {
+                SableFinder.LOGGER.warn("Failed to read sub-level region file {}", regionFile, e);
+            } finally {
+                for (final SubLevelStorageFile storageFile : openStorage.values()) {
+                    try {
+                        storageFile.close();
+                    } catch (final IOException ignored) {
+                    }
+                }
+            }
+        }
+
+        return records;
+    }
+
+    private static void readStoredRecord(@NotNull List<StoredSubLevelRecord> records, @NotNull SubLevelStorageFile storageFile,
+                                         @NotNull SavedSubLevelPointer pointer, @NotNull ChunkPos chunkPos,
+                                         @NotNull String fileName, @Nullable Consumer<Integer> progress) {
+        try {
+            final CompoundTag tag = storageFile.read(pointer.subLevelIndex());
+            if (tag == null) {
+                return;
+            }
+            final SubLevelData data = SubLevelSerializer.fromData(tag);
+            if (data == null) {
+                return;
+            }
+            records.add(new StoredSubLevelRecord(chunkPos, pointer, data, fileName));
+            if (progress != null) {
+                progress.accept(records.size());
+            }
+        } catch (final IOException e) {
+            SableFinder.LOGGER.warn("Failed to read stored sub-level {} in {}", pointer, fileName, e);
+        }
+    }
+
+    /** Merges the worker-thread read records with the server-thread plan snapshots. */
+    private static @NotNull List<SableContraptionData> mergeScanned(
+            @NotNull List<List<StoredSubLevelRecord>> perLevel,
+            @NotNull List<LevelScan> plan,
+            @Nullable AtomicBoolean cancelled,
+            Optional<ServerPlayer> player,
+            @Nullable Consumer<Integer> progress) {
+        final List<SableContraptionData> list = new ArrayList<>();
+
+        for (int i = 0; i < plan.size(); i++) {
+            final LevelScan scan = plan.get(i);
+            checkCancelled(cancelled, player);
+
+            final Map<UUID, SubLevelData> live = new LinkedHashMap<>(scan.liveSubLevels());
+            final Set<UUID> removed = new HashSet<>(scan.removedUuids());
+
+            for (final StoredSubLevelRecord rec : perLevel.get(i)) {
+                checkCancelled(cancelled, player);
+                appendStoredRecord(list, scan, live, removed, rec.chunkPos(), rec.pointer(), rec.data(), rec.fileName(), progress);
+            }
+
+            appendRemainingLive(list, scan, live, removed, cancelled, player);
         }
 
         return list;
@@ -319,7 +719,8 @@ public class SableUtils {
             contraptionTag.putString("name", contraption.displayName() != null ? contraption.displayName() : "");
             contraptionTag.putString("dimension", contraption.dimension() != null ? contraption.dimension().location().toString() : "");
             contraptionTag.putBoolean("is_loaded", contraption.isLoaded());
-            contraptionTag.putBoolean("is_locked", contraption.isLocked());
+            contraptionTag.putBoolean("is_locked", contraption.extraData() != null && contraption.extraData().simulatedData() != null && contraption.extraData().simulatedData().locked());
+            contraptionTag.putBoolean("is_claim_active", contraption.extraData() != null && contraption.extraData().aeroClaimsData() != null && contraption.extraData().aeroClaimsData().activated());
 
             list.add(contraptionTag);
         });
@@ -336,6 +737,19 @@ public class SableUtils {
     }
 
     public static @NotNull CompletableFuture<SableContraptionData> getContraptionAsync(@NotNull MinecraftServer server, UUID uuid, Optional<ServerPlayer> player) {
+        // Serve from the record cache when it is fresh and actually contains the UUID, so a
+        // single-contraption ping never triggers a full storage scan. A cache miss falls through.
+        final List<SableContraptionData> cached = freshContraptionCache();
+        if (cached != null) {
+            final SableContraptionData hit = cached.stream()
+                    .filter(contraption -> contraption.uuid().equals(uuid))
+                    .findFirst()
+                    .orElse(null);
+            if (hit != null) {
+                return CompletableFuture.completedFuture(hit);
+            }
+        }
+
         return getAllContraptionsAsync(server, null, player)
                 .thenApply(list -> list.stream()
                 .filter(contraption -> contraption.uuid().equals(uuid))
@@ -343,12 +757,196 @@ public class SableUtils {
                 .orElse(null));
     }
 
+    /**
+     * Resolves a loaded or held contraption without scanning Sable storage. Teleport only needs
+     * the UUID, dimension and pose, so this is dramatically faster than the normal search scan.
+     */
+    public static @Nullable SableContraptionData findTeleportTarget(@NotNull MinecraftServer server, @NotNull UUID uuid) {
+        for (final ServerLevel level : server.getAllLevels()) {
+            final ServerSubLevelContainer container = ServerSubLevelContainer.getContainer(level);
+            if (container == null) {
+                continue;
+            }
+
+            final SubLevel loaded = container.getSubLevel(uuid);
+            if (loaded != null) {
+                final GlobalSavedSubLevelPointer pointer = loaded instanceof ServerSubLevel serverSubLevel
+                        ? serverSubLevel.getLastSerializationPointer()
+                        : null;
+                return SableContraptionData.forTeleport(
+                        uuid,
+                        new Pose3d(loaded.logicalPose()),
+                        level.dimension(),
+                        true,
+                        pointer
+                );
+            }
+
+            final HoldingSubLevel held = container.getHoldingChunkMap().getHoldingSubLevel(uuid);
+            if (held != null) {
+                return SableContraptionData.forTeleport(
+                        uuid,
+                        held.data().pose(),
+                        level.dimension(),
+                        false,
+                        held.pointer()
+                );
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Loads a contraption through Sable's own holding-chunk path. This is deliberately
+     * pointer-only: no records are moved or overwritten, and Sable still loads dependencies.
+     */
+    public static boolean loadContraption(@NotNull MinecraftServer server, @NotNull SableContraptionData contraption,
+                                          Optional<ServerPlayer> player) {
+        if (contraption.dimension() == null) {
+            return false;
+        }
+
+        final ServerLevel level = server.getLevel(contraption.dimension());
+        if (level == null) {
+            return false;
+        }
+
+        final ServerSubLevelContainer container = ServerSubLevelContainer.getContainer(level);
+        if (container == null) {
+            return false;
+        }
+
+        if (container.getSubLevel(contraption.uuid()) != null) {
+            return true;
+        }
+
+        final SubLevelHoldingChunkMap holdingChunkMap = container.getHoldingChunkMap();
+
+        // Sable can desync its global held-sublevel map from the in-memory holding chunk. In
+        // that state snatchAndLoad() cannot find the sub-level even though Sable still holds it.
+        // Loading the held object directly uses Sable's own deserializer and never edits storage.
+        if (loadHeldContraption(container, holdingChunkMap, contraption.uuid())) {
+            return true;
+        }
+
+        final List<GlobalSavedSubLevelPointer> pointers = new ArrayList<>();
+
+        if (contraption.storagePointer() != null) {
+            pointers.add(contraption.storagePointer());
+        }
+
+        final HoldingSubLevel held = holdingChunkMap.getHoldingSubLevel(contraption.uuid());
+        if (held != null && held.pointer() != null && !pointers.contains(held.pointer())) {
+            pointers.add(held.pointer());
+        }
+
+        if (pointers.isEmpty()) {
+            pointers.addAll(findSubLevelPointers(holdingChunkMap.getStorage(), contraption.uuid(), player));
+        }
+
+        for (final GlobalSavedSubLevelPointer pointer : pointers) {
+            try {
+                holdingChunkMap.snatchAndLoad(pointer, contraption.uuid());
+            } catch (RuntimeException e) {
+                SableFinder.LOGGER.warn("Sable failed to load contraption {} from pointer {}", contraption.uuid(), pointer, e);
+            }
+
+            if (container.getSubLevel(contraption.uuid()) != null) {
+                return true;
+            }
+        }
+
+        SableFinder.LOGGER.warn("Unable to load contraption {}: no usable Sable pointer was found in {}",
+                contraption.uuid(), level.dimension().location());
+        return false;
+    }
+
+    /**
+     * Loads a contraption that Sable already has in its global holding map. This also loads
+     * held dependencies first, in dependency order, because Sable normally loads them as a chain.
+     */
+    private static boolean loadHeldContraption(@NotNull ServerSubLevelContainer container,
+                                               @NotNull SubLevelHoldingChunkMap holdingChunkMap,
+                                               @NotNull UUID uuid) {
+        if (holdingChunkMap.getHoldingSubLevel(uuid) == null) {
+            return false;
+        }
+
+        final LinkedHashSet<UUID> chain = new LinkedHashSet<>();
+        collectHeldDependencyChain(holdingChunkMap, uuid, new HashSet<>(), chain);
+
+        for (final UUID id : chain) {
+            if (container.getSubLevel(id) != null) {
+                continue;
+            }
+
+            final HoldingSubLevel held = holdingChunkMap.getHoldingSubLevel(id);
+            if (held == null) {
+                continue;
+            }
+
+            try {
+                holdingChunkMap.loadHoldingSubLevel(held);
+            } catch (RuntimeException e) {
+                SableFinder.LOGGER.warn("Sable failed to load held sub-level {} for contraption {}", id, uuid, e);
+            }
+        }
+
+        return container.getSubLevel(uuid) != null;
+    }
+
+    private static void collectHeldDependencyChain(@NotNull SubLevelHoldingChunkMap holdingChunkMap,
+                                                   @NotNull UUID uuid,
+                                                   @NotNull Set<UUID> visited,
+                                                   @NotNull LinkedHashSet<UUID> ordered) {
+        if (!visited.add(uuid)) {
+            return;
+        }
+
+        final HoldingSubLevel held = holdingChunkMap.getHoldingSubLevel(uuid);
+        if (held == null) {
+            return;
+        }
+
+        for (final UUID dependency : held.data().dependencies()) {
+            collectHeldDependencyChain(holdingChunkMap, dependency, visited, ordered);
+        }
+
+        ordered.add(uuid);
+    }
+
+    /** Loads (if needed) then teleports the player to the contraption's saved position. */
+    public static boolean loadAndTeleport(@NotNull MinecraftServer server, @NotNull ServerPlayer player,
+                                          @NotNull SableContraptionData contraption) {
+        final ServerLevel level = contraption.dimension() == null ? null : server.getLevel(contraption.dimension());
+        if (level == null) {
+            report(Optional.of(player), "sablefinder.message.error.title",
+                    Component.translatable("sablefinder.message.teleport.no_dimension", contraption.uuid().toString()));
+            return false;
+        }
+
+        if (!loadContraption(server, contraption, Optional.of(player))) {
+            report(Optional.of(player), "sablefinder.message.error.title",
+                    Component.translatable("sablefinder.message.teleport.load_failed", contraption.uuid().toString()));
+            return false;
+        }
+
+        final Vector3d position = contraption.pose().position();
+        player.teleportTo(level, position.x, position.y, position.z, Set.of(), player.getYRot(), player.getXRot());
+        return true;
+    }
+
     private record LevelScan(
             ServerLevel level,
             SubLevelStorage storage,
             Set<UUID> loadedUuids,
             Set<UUID> lockedUuids,
-            Map<UUID, SubLevelData> liveSubLevels
+            Map<UUID, SubLevelData> liveSubLevels,
+            Set<UUID> removedUuids,
+            Set<GlobalSavedSubLevelPointer> queuedDeletions,
+            BitSet occupiedPlots,
+            boolean occupancyReliable
     ) {}
 
     public static boolean deleteContraption(@NotNull MinecraftServer server, @NotNull UUID uuid, Optional<ServerPlayer> player) {
@@ -363,7 +961,7 @@ public class SableUtils {
             }
 
             if (deleteLoadedContraption(container, uuid, player)) {
-                cachedContraptionUuidsAt = 0L;
+                invalidateContraptionUuidCache();
                 return true;
             }
         }
@@ -377,7 +975,7 @@ public class SableUtils {
             }
 
             if (deleteStoredContraption(container, uuid, player)) {
-                cachedContraptionUuidsAt = 0L;
+                invalidateContraptionUuidCache();
                 return true;
             }
         }
@@ -453,7 +1051,7 @@ public class SableUtils {
 
         final List<GlobalSavedSubLevelPointer> pointers = new ArrayList<>();
 
-        forEachStoredSubLevel(holdingChunkMap.getStorage(), (chunkPos, pointer, data) -> {
+        forEachStoredSubLevel(holdingChunkMap.getStorage(), (chunkPos, pointer, data, fileName) -> {
             if (uuid.equals(data.uuid())) {
                 pointers.add(new GlobalSavedSubLevelPointer(chunkPos, pointer.storageIndex(), pointer.subLevelIndex()));
                 clearPlotOccupancy(container, data);
@@ -620,7 +1218,7 @@ public class SableUtils {
     private static @NotNull List<GlobalSavedSubLevelPointer> findSubLevelPointers(@NotNull SubLevelStorage storage, @NotNull UUID uuid, Optional<ServerPlayer> player) {
         final List<GlobalSavedSubLevelPointer> found = new ArrayList<>();
 
-        forEachStoredSubLevel(storage, (chunkPos, pointer, data) -> {
+        forEachStoredSubLevel(storage, (chunkPos, pointer, data, fileName) -> {
             if (uuid.equals(data.uuid())) {
                 found.add(new GlobalSavedSubLevelPointer(chunkPos, pointer.storageIndex(), pointer.subLevelIndex()));
             }
@@ -665,7 +1263,7 @@ public class SableUtils {
                         final SubLevelData data = storage.attemptLoadSubLevel(chunkPos, pointer);
                         if (data == null) continue;
 
-                        if (!visitor.visit(chunkPos, pointer, data)) {
+                        if (!visitor.visit(chunkPos, pointer, data, fileName)) {
                             return;
                         }
                     }
@@ -676,7 +1274,7 @@ public class SableUtils {
 
     @FunctionalInterface
     private interface StoredSubLevelVisitor {
-        boolean visit(ChunkPos chunkPos, SavedSubLevelPointer pointer, SubLevelData data);
+        boolean visit(ChunkPos chunkPos, SavedSubLevelPointer pointer, SubLevelData data, String fileName);
     }
 
     public static boolean isSublevelLoaded(@NotNull MinecraftServer server, UUID uuid, Optional<ServerPlayer> player) {
@@ -689,4 +1287,13 @@ public class SableUtils {
         }
         return false;
     }
+
+    private static void compatPreScanInit() {
+        AeroClaimsCompat.getInstance().ifPresent((compat) -> {
+            compat.saveData();
+            // more compatibles might come soon
+        });
+    }
 }
+
+

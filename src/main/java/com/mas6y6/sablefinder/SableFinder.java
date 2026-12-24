@@ -1,8 +1,11 @@
 package com.mas6y6.sablefinder;
 
+import com.mas6y6.sablefinder.commands.Commands;
 import com.mas6y6.sablefinder.config.ConfigServer;
 import com.mas6y6.sablefinder.networking.Networking;
 import com.mas6y6.sablefinder.networking.PacketRequests;
+import com.mas6y6.sablefinder.sable.SableEvents;
+import dev.ryanhcode.sable.platform.SableEventPlatform;
 import net.minecraft.server.MinecraftServer;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
@@ -38,10 +41,15 @@ public class SableFinder {
         version = modContainer.getModInfo().getVersion().toString();
         modContainer.registerConfig(ModConfig.Type.SERVER, ConfigServer.SPEC);
         modEventBus.register(this);
+
         NeoForge.EVENT_BUS.addListener(this::onCommandRegister);
         NeoForge.EVENT_BUS.addListener(this::onPlayerLoggedOut);
         NeoForge.EVENT_BUS.addListener(this::onServerStart);
         NeoForge.EVENT_BUS.addListener(this::onServerStop);
+
+        SableEventPlatform.INSTANCE.onSubLevelContainerReady((level, container) -> {
+            container.addObserver(new SableEvents());
+        });
     }
 
     @SubscribeEvent
@@ -51,7 +59,7 @@ public class SableFinder {
     }
 
     private void onCommandRegister(@NotNull RegisterCommandsEvent event) {
-        SFCommands.register(event.getDispatcher());
+        Commands.register(event.getDispatcher());
     }
 
     private void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {

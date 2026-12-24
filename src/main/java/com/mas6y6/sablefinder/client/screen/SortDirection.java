@@ -1,4 +1,4 @@
-package com.mas6y6.sablefinder.client;
+package com.mas6y6.sablefinder.client.screen;
 
 import io.netty.buffer.ByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;

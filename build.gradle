@@ -168,12 +168,49 @@ neoForge {
     runs {
         client {
             client()
+
+            gameDirectory = file('runs/client')
+
             // Comma-separated list of namespaces to load gametests from. Empty = all namespaces.
             systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
+
+            systemProperty 'mixin.debug.export', 'true'
+            systemProperty 'mixin.debug.export.decompile', 'true'
+
+            programArguments = [
+                    "--username", "Dev1",
+                    "--uuid", "00000000-0000-0000-0000-000000000001"
+            ]
+
+            programArgument("--quickPlayMultiplayer")
+            programArgument("127.0.0.1:25565")
+        }
+
+        client2 {
+            client()
+
+            gameDirectory = file('runs/client2')
+
+            // Comma-separated list of namespaces to load gametests from. Empty = all namespaces.
+            systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
+
+            systemProperty 'mixin.debug.export', 'true'
+            systemProperty 'mixin.debug.export.decompile', 'true'
+
+            programArguments = [
+                    "--username", "Dev2",
+                    "--uuid", "00000000-0000-0000-0000-000000000002"
+            ]
+
+            programArgument("--quickPlayMultiplayer")
+            programArgument("127.0.0.1:25565")
         }
 
         server {
             server()
+
+            gameDirectory = file('runs/server')
+
             programArgument '--nogui'
             systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
         }
@@ -301,11 +338,10 @@ dependencies {
     runtimeOnly offroadJar
     aeronauticsBundle("maven.modrinth:create-aeronautics:${create_aeronautics_version}+mc${minecraft_version}") { transitive = false }
 
-    compileOnly "maven.modrinth:gF3BGWvG:yWmXD7GW" // OPAC
-    runtimeOnly "maven.modrinth:gF3BGWvG:yWmXD7GW"
+    runtimeOnly "maven.modrinth:open-parties-and-claims:neoforge-1.21.1-0.34.1" // OPAC
 
-    compileOnly "maven.modrinth:CwZ8q37q:GBQG9g6R" // AeroClaims
-    runtimeOnly "maven.modrinth:CwZ8q37q:GBQG9g6R"
+    compileOnly "maven.modrinth:aeroclaims:0.9.5" // AeroClaims
+    runtimeOnly "maven.modrinth:aeroclaims:0.9.5"
 
     implementation "io.wispforest:owo-lib-neoforge:${project.owo_version}"
     jarJar("io.wispforest:owo-lib-neoforge:${project.owo_version}")

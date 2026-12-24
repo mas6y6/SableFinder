@@ -7,7 +7,9 @@ import com.mas6y6.sablefinder.networking.SableContraptionListRequestPacket;
 import com.mas6y6.sablefinder.networking.SableContraptionRequestPacket;
 import com.mas6y6.sablefinder.networking.SearchForContraptionsRequestPacket;
 import com.mas6y6.sablefinder.networking.SearchForContraptionsResponsePacket;
-import com.mas6y6.sablefinder.networking.SetContraptionLockPacket;
+import com.mas6y6.sablefinder.networking.SearchFiltersDataRequestPacket;
+import com.mas6y6.sablefinder.networking.SearchFiltersDataResponsePacket;
+import com.mas6y6.sablefinder.networking.simulated.SetContraptionLockPacket;
 import com.mas6y6.sablefinder.sable.SableContraptionData;
 import com.mas6y6.sablefinder.search.SearchFilters;
 import net.minecraft.nbt.CompoundTag;
@@ -31,11 +33,23 @@ public final class SableContraptionClient {
     }
 
     public static @NotNull CompletableFuture<SableContraptionData> requestContraption(UUID contraptionId) {
+        return requestContraption(contraptionId, false);
+    }
+
+    /**
+     * Forces a fresh storage scan for a single contraption (bypasses the record cache). Used by
+     * the dedicated "reload contraption" button.
+     */
+    public static @NotNull CompletableFuture<SableContraptionData> requestContraptionFresh(UUID contraptionId) {
+        return requestContraption(contraptionId, true);
+    }
+
+    private static @NotNull CompletableFuture<SableContraptionData> requestContraption(UUID contraptionId, boolean forceFresh) {
         if (!ClientPayloadHandler.allowOperation()) {
             return blocked();
         }
 
-        return PacketRequests.sendToServer(new SableContraptionRequestPacket(PacketRequests.newId(), contraptionId))
+        return PacketRequests.sendToServer(new SableContraptionRequestPacket(PacketRequests.newId(), contraptionId, forceFresh))
                 .thenApply(SableContraptionResponsePacket::contraption);
     }
 
@@ -70,5 +84,13 @@ public final class SableContraptionClient {
                 : blocked();
 
         return new SearchRequest(requestId, future);
+    }
+
+    public static @NotNull CompletableFuture<SearchFiltersDataResponsePacket> requestSearchFilters() {
+        if (!ClientPayloadHandler.allowOperation()) {
+            return blocked();
+        }
+
+        return PacketRequests.sendToServer(new SearchFiltersDataRequestPacket(PacketRequests.newId()));
     }
 }

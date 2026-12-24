@@ -12,6 +12,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -68,9 +69,20 @@ public class StoredSubLevelChunk {
         final PalettedContainer<Holder<Biome>> biomeContainer;
         if (level != null) {
             final Registry<Biome> biomeRegistry = level.registryAccess().registryOrThrow(Registries.BIOME);
-            biomeContainer = new PalettedContainer<>(
-                    biomeRegistry.asHolderIdMap(), biomeRegistry.getHolderOrThrow(biome), PalettedContainer.Strategy.SECTION_BIOMES
-            );
+            Holder<Biome> biomeHolder = biomeRegistry.getHolder(biome).orElse(null);
+            if (biomeHolder == null) {
+                biomeHolder = biomeRegistry.getHolder(Biomes.PLAINS).orElse(null);
+                if (biomeHolder == null) {
+                    biomeHolder = biomeRegistry.asHolderIdMap().byId(0);
+                }
+            }
+            if (biomeHolder == null) {
+                biomeContainer = null;
+            } else {
+                biomeContainer = new PalettedContainer<>(
+                        biomeRegistry.asHolderIdMap(), biomeHolder, PalettedContainer.Strategy.SECTION_BIOMES
+                );
+            }
         } else {
             biomeContainer = null;
         }

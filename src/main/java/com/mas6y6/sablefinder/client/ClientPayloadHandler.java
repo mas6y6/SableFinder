@@ -2,6 +2,7 @@ package com.mas6y6.sablefinder.client;
 
 import com.mas6y6.sablefinder.SableFinder;
 import com.mas6y6.sablefinder.SableFinderClient;
+import com.mas6y6.sablefinder.client.screen.SableFinderScreen;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.toasts.SystemToast;
 import net.minecraft.network.chat.Component;
@@ -52,6 +53,14 @@ public class ClientPayloadHandler {
     }
 
     private static void warnVersionMismatch() {
+        SableFinder.LOGGER.warn(
+                "Client version '{}' (length {}) does not match server version '{}' (length {})",
+                SableFinder.getVersion(),
+                SableFinder.getVersion().length(),
+                serverVersion == null ? "unknown" : serverVersion,
+                serverVersion == null ? 0 : serverVersion.length()
+        );
+
         SystemToast.addOrUpdate(
                 Minecraft.getInstance().getToasts(),
                 SableFinderClient.SYSTEM_TOAST_ID,

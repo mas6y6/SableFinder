@@ -1,7 +1,7 @@
 package com.mas6y6.sablefinder;
 
 import com.mas6y6.sablefinder.client.ClientPayloadHandler;
-import com.mas6y6.sablefinder.client.SableFinderScreen;
+import com.mas6y6.sablefinder.client.screen.SableFinderScreen;
 import com.mas6y6.sablefinder.config.ConfigClient;
 import com.mas6y6.sablefinder.networking.PacketRequests;
 import com.mojang.logging.LogUtils;
@@ -14,9 +14,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.config.ModConfig;
-import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
-import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
-import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
+import net.neoforged.neoforge.client.event.*;
 import net.neoforged.neoforge.client.gui.ConfigurationScreen;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 import net.neoforged.neoforge.common.NeoForge;
@@ -30,6 +28,19 @@ public class SableFinderClient {
     public static final Logger LOGGER = LogUtils.getLogger();
     public static final SystemToast.SystemToastId SYSTEM_TOAST_ID = new SystemToast.SystemToastId();
     public static final SystemToast.SystemToastId PROGRESS_TOAST_ID = new SystemToast.SystemToastId();
+
+    // Top-of-screen scan/search progress bar state, driven by ClientScanProgressPacket.
+    private static volatile boolean scanProgressActive = false;
+    private static volatile @NotNull net.minecraft.network.chat.Component scanProgressLabel = net.minecraft.network.chat.Component.empty();
+
+    public static void setScanProgress(@NotNull net.minecraft.network.chat.Component label) {
+        scanProgressLabel = label;
+        scanProgressActive = true;
+    }
+
+    public static void clearScanProgress() {
+        scanProgressActive = false;
+    }
 
     private static @NotNull ModContainer modContainer;
 

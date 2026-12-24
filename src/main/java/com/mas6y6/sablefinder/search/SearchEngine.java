@@ -1,6 +1,7 @@
 package com.mas6y6.sablefinder.search;
 
 import com.mas6y6.sablefinder.SableFinder;
+import com.mas6y6.sablefinder.networking.ClientScanProgressPacket;
 import com.mas6y6.sablefinder.networking.ClientToastMessagePacket;
 import com.mas6y6.sablefinder.networking.SearchForContraptionsRequestPacket;
 import com.mas6y6.sablefinder.networking.SearchForContraptionsResponsePacket;
@@ -105,11 +106,13 @@ public class SearchEngine {
         final CompletableFuture<List<SableContraptionData>> scan;
         try {
             progress.stage(Component.translatable("sablefinder.message.search.starting"));
+            ClientScanProgressPacket.send(requester.orElse(null), true, Component.translatable("sablefinder.message.search.starting"));
             scan = SableUtils.getAllContraptionsAsync(server, cancelled, requester, progress::scanned);
         } catch (Exception exception) {
             ACTIVE_SEARCHES.remove(packet.requestId());
             SableFinder.LOGGER.error("Failed to start a contraption search", exception);
             progress.stage(Component.translatable("sablefinder.message.search.failed"));
+            ClientScanProgressPacket.send(requester.orElse(null), false, Component.empty());
 
             iPayloadContext.reply(new SearchForContraptionsResponsePacket(
                     packet.requestId(),
@@ -126,12 +129,14 @@ public class SearchEngine {
                     if (isCancellation(error) || cancelled.get()) {
                         SableFinder.LOGGER.debug("Cancelled search {}", packet.requestId());
                         progress.stage(Component.translatable("sablefinder.message.search.cancelled"));
+                        ClientScanProgressPacket.send(requester.orElse(null), false, Component.empty());
                         return;
                     }
 
                     if (error != null) {
                         SableFinder.LOGGER.error("An error occurred while searching for contraptions", error);
                         progress.stage(Component.translatable("sablefinder.message.search.failed"));
+                        ClientScanProgressPacket.send(requester.orElse(null), false, Component.empty());
                         return;
                     }
 
@@ -150,6 +155,7 @@ public class SearchEngine {
                             "sablefinder.message.search.done",
                             result.getList("sableContraptionsUUID", Tag.TAG_COMPOUND).size()
                     ));
+                    ClientScanProgressPacket.send(requester.orElse(null), false, Component.empty());
 
                     if (server.isRunning()) {
                         server.execute(() -> iPayloadContext.reply(new SearchForContraptionsResponsePacket(packet.requestId(), result)));
@@ -157,6 +163,7 @@ public class SearchEngine {
                 }).exceptionally(throwable -> {
                     SableFinder.LOGGER.error("An error occurred while searching for contraptions", throwable);
                     progress.stage(Component.translatable("sablefinder.message.search.failed"));
+                    ClientScanProgressPacket.send(requester.orElse(null), false, Component.empty());
 
                     if (server.isRunning()) {
                         server.execute(() -> iPayloadContext.reply(new SearchForContraptionsResponsePacket(
@@ -234,6 +241,8 @@ public class SearchEngine {
                                    @Nullable String nameQuery, @Nullable String uuidQuery, @Nullable Map<ResourceLocation, BlockFilter> requiredBlocks) {
         final TextSearchMethod method = filters.textMethod();
 
+
+
         if (nameQuery != null) {
             final String name = contraption.displayName() != null ? contraption.displayName() : "";
             if (!method.matches(nameQuery, name)) {
@@ -243,6 +252,13 @@ public class SearchEngine {
 
         if (uuidQuery != null && !method.matches(uuidQuery, contraption.uuid().toString())) {
             return false;
+        }
+
+        if (filters.useSpecificDimension()) {
+            final String actual = contraption.dimension() != null ? contraption.dimension().location().toString() : "";
+            if (!filters.dimensions().contains(actual)) {
+                return false;
+            }
         }
 
         if (filters.useBlockSize() || (requiredBlocks != null && !requiredBlocks.isEmpty())) {

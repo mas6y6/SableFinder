@@ -1,9 +1,13 @@
-package com.mas6y6.sablefinder.networking;
+package com.mas6y6.sablefinder.networking.simulated;
 
 import com.mas6y6.sablefinder.SableFinder;
-import com.mas6y6.sablefinder.mixininterface.ISFPhysicsStaffServerHandler;
+import com.mas6y6.sablefinder.mixininterface.ISableFinder$PhysicsStaffServerHandler;
+import com.mas6y6.sablefinder.networking.RequestPayload;
+import com.mas6y6.sablefinder.networking.SableContraptionResponsePacket;
+import com.mas6y6.sablefinder.sable.ExtraSableContraptionData;
+import com.mas6y6.sablefinder.sable.SableContraptionData;
 import com.mas6y6.sablefinder.sable.SableUtils;
-import com.mas6y6.sablefinder.simulated.SimulatedCompat;
+import com.mas6y6.sablefinder.compat.SimulatedCompat;
 import io.netty.buffer.ByteBuf;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.network.codec.ByteBufCodecs;
@@ -15,6 +19,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 import org.jetbrains.annotations.NotNull;
 
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -22,7 +27,7 @@ public record SetContraptionLockPacket(UUID requestId, UUID contraptionId, boole
         implements RequestPayload<SableContraptionResponsePacket> {
 
     public static final CustomPacketPayload.Type<SetContraptionLockPacket> TYPE =
-            new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(SableFinder.MODID, "set_contraption_lock"));
+            new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(SableFinder.MODID, "simulated_compact_set_contraption_lock"));
 
     public static final StreamCodec<ByteBuf, SetContraptionLockPacket> STREAM_CODEC =
             StreamCodec.composite(
@@ -53,11 +58,11 @@ public record SetContraptionLockPacket(UUID requestId, UUID contraptionId, boole
 
             final MinecraftServer server = player.serverLevel().getServer();
 
-            if (!SimulatedCompat.isSimulatedInstalled()) {
+            if (!SimulatedCompat.isInstalled()) {
                 SableFinder.LOGGER.warn("Cannot {} contraption {}: Simulated is not installed on this server",
                         packet.locked() ? "lock" : "unlock", packet.contraptionId());
             } else {
-                final ISFPhysicsStaffServerHandler handler = SimulatedCompat.getInstance()
+                final ISableFinder$PhysicsStaffServerHandler handler = SimulatedCompat.getInstance()
                         .orElseThrow()
                         .getPhysicsStaffServerHandler(server);
 
@@ -65,9 +70,9 @@ public record SetContraptionLockPacket(UUID requestId, UUID contraptionId, boole
                     SableFinder.LOGGER.warn("Cannot {} contraption {}: no physics staff handler for this server",
                             packet.locked() ? "lock" : "unlock", packet.contraptionId());
                 } else if (packet.locked()) {
-                    handler.lockContraption(packet.contraptionId());
+                    handler.sableFinder$lockContraption(packet.contraptionId());
                 } else {
-                    handler.unlockContraption(packet.contraptionId());
+                    handler.sableFinder$unlockContraption(packet.contraptionId());
                 }
             }
 
@@ -79,7 +84,18 @@ public record SetContraptionLockPacket(UUID requestId, UUID contraptionId, boole
                 }
 
                 if (contraption != null && server.isRunning()) {
-                    server.execute(() -> iPayloadContext.reply(new SableContraptionResponsePacket(packet.requestId(), contraption)));
+                    // Lock only flips the locked flag; everything else stays the same. Override the
+                    // cached value so the reply (and the server record cache) stay current without
+                    // rescanning storage.
+                    final ExtraSableContraptionData extraData = contraption.extraData();
+                    final ExtraSableContraptionData updatedExtraData = extraData.withSimulatedData(
+                            Objects.requireNonNull(extraData.simulatedData())
+                                    .withLocked(packet.locked())
+                    );
+                    final SableContraptionData updated = contraption.withExtraData(updatedExtraData);
+                    SableUtils.updateCachedContraption(updated);
+
+                    server.execute(() -> iPayloadContext.reply(new SableContraptionResponsePacket(packet.requestId(), updated)));
                 }
             });
         });

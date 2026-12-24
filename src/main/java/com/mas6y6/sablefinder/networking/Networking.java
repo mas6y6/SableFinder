@@ -1,5 +1,6 @@
 package com.mas6y6.sablefinder.networking;
 
+import com.mas6y6.sablefinder.networking.simulated.SetContraptionLockPacket;
 import net.neoforged.neoforge.network.handling.DirectionalPayloadHandler;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 import org.jetbrains.annotations.NotNull;
@@ -57,6 +58,12 @@ public class Networking {
                 ClientToastMessagePacket::handleClient
         );
 
+        payloadregister.playToClient(
+                ClientScanProgressPacket.TYPE,
+                ClientScanProgressPacket.STREAM_CODEC,
+                ClientScanProgressPacket::handleClient
+        );
+
         payloadregister.playToServer(
                 SearchForContraptionsRequestPacket.TYPE,
                 SearchForContraptionsRequestPacket.STREAM_CODEC,
@@ -79,6 +86,18 @@ public class Networking {
                 SetContraptionLockPacket.TYPE,
                 SetContraptionLockPacket.STREAM_CODEC,
                 SetContraptionLockPacket::handleServer
+        );
+
+        payloadregister.playToServer(
+                SearchFiltersDataRequestPacket.TYPE,
+                SearchFiltersDataRequestPacket.STREAM_CODEC,
+                SearchFiltersDataRequestPacket::handleServer
+        );
+
+        payloadregister.playToClient(
+                SearchFiltersDataResponsePacket.TYPE,
+                SearchFiltersDataResponsePacket.STREAM_CODEC,
+                SearchFiltersDataResponsePacket::handleClient
         );
     }
 }
