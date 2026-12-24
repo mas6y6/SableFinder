@@ -1,7 +1,6 @@
-package com.mas6y6.sablefinder.mixin;
+package com.mas6y6.sablefinder.mixin.simulated;
 
-import com.mas6y6.sablefinder.mixin.accesors.PhysicsStaffLockAccessor;
-import com.mas6y6.sablefinder.mixininterface.ISFPhysicsStaffServerHandler;
+import com.mas6y6.sablefinder.mixininterface.ISableFinder$PhysicsStaffServerHandler;
 import dev.ryanhcode.sable.api.physics.constraint.PhysicsConstraintHandle;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.sublevel.SubLevel;
@@ -19,7 +18,7 @@ import java.util.Set;
 import java.util.UUID;
 
 @Mixin(PhysicsStaffServerHandler.class)
-public abstract class PhysicsStaffServerHandlerMixin implements ISFPhysicsStaffServerHandler {
+public abstract class PhysicsStaffServerHandlerMixin implements ISableFinder$PhysicsStaffServerHandler {
     @Shadow
     @Final
     private Map<UUID, ?> locks;
@@ -28,13 +27,13 @@ public abstract class PhysicsStaffServerHandlerMixin implements ISFPhysicsStaffS
     private ServerLevel level;
 
     @Shadow
-    abstract void loadLocks(ListTag list);
+    protected abstract void loadLocks(ListTag list);
 
     @Shadow
-    abstract void setLocksDirty();
+    protected abstract void setLocksDirty();
 
     @Override
-    public void lockContraption(@NotNull UUID uuid) {
+    public void sableFinder$lockContraption(@NotNull UUID uuid) {
         if (this.locks.containsKey(uuid)) {
             return;
         }
@@ -51,7 +50,7 @@ public abstract class PhysicsStaffServerHandlerMixin implements ISFPhysicsStaffS
     }
 
     @Override
-    public void unlockContraption(UUID uuid) {
+    public void sableFinder$unlockContraption(UUID uuid) {
         Object lock = this.locks.remove(uuid);
         if (lock == null) {
             return;
@@ -66,12 +65,12 @@ public abstract class PhysicsStaffServerHandlerMixin implements ISFPhysicsStaffS
     }
 
     @Override
-    public boolean isContraptionLocked(UUID uuid) {
+    public boolean sableFinder$isContraptionLocked(UUID uuid) {
         return this.locks.containsKey(uuid);
     }
 
     @Override
-    public @NotNull Set<UUID> lockedContraptions() {
+    public @NotNull Set<UUID> sableFinder$lockedContraptions() {
         return Set.copyOf(this.locks.keySet());
     }
 }

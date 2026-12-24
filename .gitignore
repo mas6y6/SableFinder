@@ -14,8 +14,6 @@ out/
 
 .run/
 
-run/
-
 ### Eclipse ###
 .apt_generated
 .classpath
@@ -35,6 +33,8 @@ bin/
 .DS_Store
 
 ### Minecraft Modding ###
+
+runs/client/
 runs/
 !**/src/**/run/
 **/src/generated/**/.cache/

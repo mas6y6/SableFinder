@@ -1,7 +1,7 @@
 package com.mas6y6.sablefinder.compat;
 
 import com.mas6y6.sablefinder.SableFinder;
-import com.mas6y6.sablefinder.mixininterface.ISFPhysicsStaffServerHandler;
+import com.mas6y6.sablefinder.mixininterface.ISableFinder$PhysicsStaffServerHandler;
 import dev.simulated_team.simulated.content.physics_staff.PhysicsStaffServerHandler;
 import net.minecraft.server.MinecraftServer;
 import org.jetbrains.annotations.NotNull;
@@ -12,23 +12,15 @@ import java.util.Set;
 import java.util.UUID;
 
 public class SimulatedCompat {
-    private static SimulatedCompat INSTANCE;
+    private static final SimulatedCompat INSTANCE = new SimulatedCompat();
 
     private SimulatedCompat() {
 
     }
 
     public static @NotNull Optional<SimulatedCompat> getInstance() {
-        try {
-            Class.forName("dev.simulated_team.simulated.Simulated");
-        } catch (ClassNotFoundException e) {
-            SableFinder.LOGGER.error("Simulated not found (Why and how are you using sable without aeronautics?!)");
-
+        if (!isInstalled()) {
             return Optional.empty();
-        }
-
-        if (INSTANCE == null) {
-            INSTANCE = new SimulatedCompat();
         }
 
         return Optional.of(INSTANCE);
@@ -36,7 +28,11 @@ public class SimulatedCompat {
 
     public static boolean isInstalled() {
         try {
-            Class.forName("dev.simulated_team.simulated.Simulated");
+            Class.forName(
+                    "dev.simulated_team.simulated.Simulated",
+                    false,
+                    SimulatedCompat.class.getClassLoader()
+            );
         } catch (ClassNotFoundException e) {
             return false;
         }
@@ -45,18 +41,18 @@ public class SimulatedCompat {
     }
 
 
-    public @Nullable ISFPhysicsStaffServerHandler getPhysicsStaffServerHandler(MinecraftServer server) {
+    public @Nullable ISableFinder$PhysicsStaffServerHandler getPhysicsStaffServerHandler(MinecraftServer server) {
         var level = server.overworld();
 
-        if (PhysicsStaffServerHandler.get(level) instanceof ISFPhysicsStaffServerHandler handler) {
+        if (PhysicsStaffServerHandler.get(level) instanceof ISableFinder$PhysicsStaffServerHandler handler) {
             return handler;
         }
 
         return null;
     }
     public @NotNull Set<UUID> getLockedContraptions(@Nullable MinecraftServer server) {
-        final ISFPhysicsStaffServerHandler handler = getPhysicsStaffServerHandler(server);
+        final ISableFinder$PhysicsStaffServerHandler handler = getPhysicsStaffServerHandler(server);
 
-        return handler == null ? Set.of() : handler.lockedContraptions();
+        return handler == null ? Set.of() : handler.sableFinder$lockedContraptions();
     }
 }

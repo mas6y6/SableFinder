@@ -1,6 +1,7 @@
 package com.mas6y6.sablefinder.sable;
 
 import com.mas6y6.sablefinder.SableFinder;
+import com.mas6y6.sablefinder.compat.AeroClaimsCompat;
 import com.mas6y6.sablefinder.config.ConfigServer;
 import com.mas6y6.sablefinder.networking.ClientToastMessagePacket;
 import com.mas6y6.sablefinder.compat.SimulatedCompat;
@@ -27,6 +28,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.players.GameProfileCache;
 import net.minecraft.world.level.ChunkPos;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.jetbrains.annotations.NotNull;
@@ -43,6 +45,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 public class SableUtils {
@@ -163,6 +166,7 @@ public class SableUtils {
         final CompletableFuture<List<SableContraptionData>> future = new CompletableFuture<>();
         server.execute(() -> {
             try {
+                compatPreScanInit();
                 final List<LevelScan> plan = buildScanPlan(server, player);
                 SCAN_EXECUTOR.submit(() -> {
                     try {
@@ -464,9 +468,26 @@ public class SableUtils {
     }
 
     /** Builds the extra data for a scanned contraption; lock lives in SimulatedData and must not be null. */
-    private static ExtraSableContraptionData extraDataFor(final boolean locked) {
+    private static ExtraSableContraptionData extraDataFor(final LevelScan scan, final UUID contraptionUUID) {
+        AtomicReference<ExtraSableContraptionData.AeroClaimsData> aeroClaimsData = new AtomicReference<>(new ExtraSableContraptionData.AeroClaimsData(
+                false, false,0,0, new UUID(0L, 0L), ""));;
+
+        AeroClaimsCompat.getInstance().flatMap(compat -> compat.getClaim(contraptionUUID)).ifPresent((claim) -> {
+            var claimOwnerUsername = "unknown";
+
+            assert SableFinder.getServer() != null;
+            GameProfileCache profileCache = SableFinder.getServer().getProfileCache();
+            assert profileCache != null;
+            if (profileCache.get(claim.ownerUUID()).isPresent()) {
+                claimOwnerUsername = SableFinder.getServer().getProfileCache().get(claim.ownerUUID()).get().getName();
+            }
+
+            aeroClaimsData.set(new ExtraSableContraptionData.AeroClaimsData(true, true, claim.blocksMax(), claim.blocksUsed(), claim.ownerUUID(), claimOwnerUsername));
+        });
+
         return ExtraSableContraptionData.create()
-                .withSimulatedData(new ExtraSableContraptionData.SimulatedData(locked));
+                .withSimulatedData(new ExtraSableContraptionData.SimulatedData(scan.lockedUuids().contains(contraptionUUID)))
+                .withAeroClaimsData(aeroClaimsData.get());
     }
 
     private static void appendStoredRecord(@NotNull List<SableContraptionData> list,
@@ -502,7 +523,7 @@ public class SableUtils {
                 fileName,
                 scan.loadedUuids().contains(chosen.uuid()),
                 true,
-                extraDataFor(scan.lockedUuids().contains(chosen.uuid())),
+                extraDataFor(scan,chosen.uuid()),
                 global
         ));
 
@@ -528,7 +549,7 @@ public class SableUtils {
                     null,
                     scan.loadedUuids().contains(data.uuid()),
                     true,
-                    extraDataFor(scan.lockedUuids().contains(data.uuid())),
+                    extraDataFor(scan,data.uuid()),
                     null
             ));
         }
@@ -695,6 +716,8 @@ public class SableUtils {
             contraptionTag.putString("name", contraption.displayName() != null ? contraption.displayName() : "");
             contraptionTag.putString("dimension", contraption.dimension() != null ? contraption.dimension().location().toString() : "");
             contraptionTag.putBoolean("is_loaded", contraption.isLoaded());
+            contraptionTag.putBoolean("is_locked", contraption.extraData() != null && contraption.extraData().simulatedData() != null && contraption.extraData().simulatedData().locked());
+            contraptionTag.putBoolean("is_claim_active", contraption.extraData() != null && contraption.extraData().aeroClaimsData() != null && contraption.extraData().aeroClaimsData().activated());
 
             list.add(contraptionTag);
         });
@@ -1260,6 +1283,13 @@ public class SableUtils {
             }
         }
         return false;
+    }
+
+    private static void compatPreScanInit() {
+        AeroClaimsCompat.getInstance().ifPresent((compat) -> {
+            compat.saveData();
+            // more compatibles might come soon
+        });
     }
 }
 

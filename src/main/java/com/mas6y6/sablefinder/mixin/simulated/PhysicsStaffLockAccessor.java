@@ -1,4 +1,4 @@
-package com.mas6y6.sablefinder.mixin.accesors;
+package com.mas6y6.sablefinder.mixin.simulated;
 
 import dev.ryanhcode.sable.api.physics.constraint.PhysicsConstraintHandle;
 import org.spongepowered.asm.mixin.Mixin;

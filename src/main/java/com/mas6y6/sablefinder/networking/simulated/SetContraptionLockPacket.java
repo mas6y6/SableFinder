@@ -1,7 +1,9 @@
-package com.mas6y6.sablefinder.networking;
+package com.mas6y6.sablefinder.networking.simulated;
 
 import com.mas6y6.sablefinder.SableFinder;
-import com.mas6y6.sablefinder.mixininterface.ISFPhysicsStaffServerHandler;
+import com.mas6y6.sablefinder.mixininterface.ISableFinder$PhysicsStaffServerHandler;
+import com.mas6y6.sablefinder.networking.RequestPayload;
+import com.mas6y6.sablefinder.networking.SableContraptionResponsePacket;
 import com.mas6y6.sablefinder.sable.ExtraSableContraptionData;
 import com.mas6y6.sablefinder.sable.SableContraptionData;
 import com.mas6y6.sablefinder.sable.SableUtils;
@@ -25,7 +27,7 @@ public record SetContraptionLockPacket(UUID requestId, UUID contraptionId, boole
         implements RequestPayload<SableContraptionResponsePacket> {
 
     public static final CustomPacketPayload.Type<SetContraptionLockPacket> TYPE =
-            new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(SableFinder.MODID, "set_contraption_lock"));
+            new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(SableFinder.MODID, "simulated_compact_set_contraption_lock"));
 
     public static final StreamCodec<ByteBuf, SetContraptionLockPacket> STREAM_CODEC =
             StreamCodec.composite(
@@ -60,7 +62,7 @@ public record SetContraptionLockPacket(UUID requestId, UUID contraptionId, boole
                 SableFinder.LOGGER.warn("Cannot {} contraption {}: Simulated is not installed on this server",
                         packet.locked() ? "lock" : "unlock", packet.contraptionId());
             } else {
-                final ISFPhysicsStaffServerHandler handler = SimulatedCompat.getInstance()
+                final ISableFinder$PhysicsStaffServerHandler handler = SimulatedCompat.getInstance()
                         .orElseThrow()
                         .getPhysicsStaffServerHandler(server);
 
@@ -68,9 +70,9 @@ public record SetContraptionLockPacket(UUID requestId, UUID contraptionId, boole
                     SableFinder.LOGGER.warn("Cannot {} contraption {}: no physics staff handler for this server",
                             packet.locked() ? "lock" : "unlock", packet.contraptionId());
                 } else if (packet.locked()) {
-                    handler.lockContraption(packet.contraptionId());
+                    handler.sableFinder$lockContraption(packet.contraptionId());
                 } else {
-                    handler.unlockContraption(packet.contraptionId());
+                    handler.sableFinder$unlockContraption(packet.contraptionId());
                 }
             }
 

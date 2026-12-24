@@ -1,6 +1,9 @@
-package com.mas6y6.sablefinder.client;
+package com.mas6y6.sablefinder.client.screen;
 
 import com.mas6y6.sablefinder.SableFinderClient;
+import com.mas6y6.sablefinder.client.ClientPayloadHandler;
+import com.mas6y6.sablefinder.client.SableContraptionClient;
+import com.mas6y6.sablefinder.client.SearchRequest;
 import com.mas6y6.sablefinder.networking.SearchFiltersDataResponsePacket;
 import com.mas6y6.sablefinder.search.BlockFilter;
 import com.mas6y6.sablefinder.search.BlockSearchMethod;
@@ -733,7 +736,7 @@ public class SearchScreen extends BaseOwoScreen<FlowLayout> {
                         return;
                     }
 
-                    parent.applySearchResults(tag);
+                    parent.showSearchResults(tag);
                     onClose();
                 })
         );
@@ -981,3 +984,4 @@ public class SearchScreen extends BaseOwoScreen<FlowLayout> {
         Minecraft.getInstance().setScreen(parent);
     }
 }
+

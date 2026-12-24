@@ -9,7 +9,7 @@ import com.mas6y6.sablefinder.networking.SearchForContraptionsRequestPacket;
 import com.mas6y6.sablefinder.networking.SearchForContraptionsResponsePacket;
 import com.mas6y6.sablefinder.networking.SearchFiltersDataRequestPacket;
 import com.mas6y6.sablefinder.networking.SearchFiltersDataResponsePacket;
-import com.mas6y6.sablefinder.networking.SetContraptionLockPacket;
+import com.mas6y6.sablefinder.networking.simulated.SetContraptionLockPacket;
 import com.mas6y6.sablefinder.sable.SableContraptionData;
 import com.mas6y6.sablefinder.search.SearchFilters;
 import net.minecraft.nbt.CompoundTag;

@@ -1,4 +1,4 @@
-package com.mas6y6.sablefinder.client;
+package com.mas6y6.sablefinder.client.screen;
 
 import com.mas6y6.sablefinder.sable.SableContraptionData;
 import com.mojang.blaze3d.platform.Lighting;

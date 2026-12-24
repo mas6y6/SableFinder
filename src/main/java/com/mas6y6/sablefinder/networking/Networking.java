@@ -1,5 +1,6 @@
 package com.mas6y6.sablefinder.networking;
 
+import com.mas6y6.sablefinder.networking.simulated.SetContraptionLockPacket;
 import net.neoforged.neoforge.network.handling.DirectionalPayloadHandler;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 import org.jetbrains.annotations.NotNull;

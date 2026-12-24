@@ -109,6 +109,18 @@ public class SableContraptionData {
             buf -> new ChunkPos(buf.readInt(), buf.readInt())
     );
 
+    // Stored records can lack an origin chunk (SableUtils backfills it for live sub-levels only),
+    // so the wire format must tolerate null.
+    private static final StreamCodec<ByteBuf, ChunkPos> NULLABLE_CHUNK_POS = StreamCodec.of(
+            (buf, pos) -> {
+                buf.writeBoolean(pos != null);
+                if (pos != null) {
+                    CHUNK_POS.encode(buf, pos);
+                }
+            },
+            buf -> buf.readBoolean() ? CHUNK_POS.decode(buf) : null
+    );
+
     private static final StreamCodec<ByteBuf, GlobalSavedSubLevelPointer> GLOBAL_POINTER = StreamCodec.of(
             (buf, pointer) -> {
                 CHUNK_POS.encode(buf, pointer.chunkPos());
@@ -166,7 +178,7 @@ public class SableContraptionData {
                 UUIDUtil.STREAM_CODEC.encode(buf, data.uuid);
                 POSE_3D.encode(buf, data.pose);
                 BOUNDING_BOX_3D.encode(buf, data.bounds);
-                CHUNK_POS.encode(buf, data.originChunk);
+                NULLABLE_CHUNK_POS.encode(buf, data.originChunk);
                 buf.writeInt(data.plotX);
                 buf.writeInt(data.plotZ);
                 buf.writeInt(data.logSize);
@@ -188,7 +200,7 @@ public class SableContraptionData {
                     UUIDUtil.STREAM_CODEC.decode(buf),
                     POSE_3D.decode(buf),
                     BOUNDING_BOX_3D.decode(buf),
-                    CHUNK_POS.decode(buf),
+                    NULLABLE_CHUNK_POS.decode(buf),
                     buf.readInt(),
                     buf.readInt(),
                     buf.readInt(),
@@ -423,6 +435,10 @@ public class SableContraptionData {
 
     public @Nullable GlobalSavedSubLevelPointer storagePointer() {
         return this.storagePointer;
+    }
+
+    public @Nullable String fileName() {
+        return this.fileName;
     }
 
     public ExtraSableContraptionData extraData() {

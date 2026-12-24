@@ -1,5 +1,6 @@
-package com.mas6y6.sablefinder;
+package com.mas6y6.sablefinder.commands;
 
+import com.mas6y6.sablefinder.SableFinder;
 import com.mas6y6.sablefinder.networking.CheckExistencePacket;
 import com.mas6y6.sablefinder.networking.ClientScanProgressPacket;
 import com.mas6y6.sablefinder.networking.ClientToastMessagePacket;
@@ -12,7 +13,6 @@ import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import net.minecraft.commands.CommandSourceStack;
-import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -28,15 +28,15 @@ import java.util.concurrent.TimeoutException;
 
 import static net.minecraft.commands.Commands.argument;
 
-public class SFCommands {
+public class Commands {
     private static final long RESPONSE_TIMEOUT_SECONDS = 5;
 
     public static void register(@NotNull CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(
-                Commands.literal("sablefinder")
+                net.minecraft.commands.Commands.literal("sablefinder")
                         .then(
-                                Commands.literal("view_uuid")
-                                        .requires(source -> source.hasPermission(Commands.LEVEL_ADMINS))
+                                net.minecraft.commands.Commands.literal("view_uuid")
+                                        .requires(source -> source.hasPermission(net.minecraft.commands.Commands.LEVEL_ADMINS))
                                         .then(
                                                 argument("uuid", StringArgumentType.string())
                                                         .suggests((context,builder) -> {
@@ -48,12 +48,12 @@ public class SFCommands {
 
                                                             return builder.buildFuture();
                                                         })
-                                                        .requires(source -> source.hasPermission(Commands.LEVEL_ADMINS))
-                                                        .executes(SFCommands::executeViewUuid)
+                                                        .requires(source -> source.hasPermission(net.minecraft.commands.Commands.LEVEL_ADMINS))
+                                                        .executes(Commands::executeViewUuid)
                                         )
                         )
-                        .then(Commands.literal("teleport")
-                                .requires(source -> source.hasPermission(Commands.LEVEL_ADMINS))
+                        .then(net.minecraft.commands.Commands.literal("teleport")
+                                .requires(source -> source.hasPermission(net.minecraft.commands.Commands.LEVEL_ADMINS))
                                 .then(
                                         argument("uuid", StringArgumentType.string())
                                                 .suggests((context, builder) -> {
@@ -63,19 +63,21 @@ public class SFCommands {
                                                     ).forEach(uuid -> builder.suggest(uuid.toString()));
                                                     return builder.buildFuture();
                                                 })
-                                                .executes(SFCommands::executeTeleport)
+                                                .executes(Commands::executeTeleport)
                                 ))
-                        .then(Commands.literal("open")
-                                .requires(source -> source.hasPermission(Commands.LEVEL_ADMINS))
-                                .executes(SFCommands::executeOpenGui))
-                        .then(Commands.literal("rescan")
-                                .requires(source -> source.hasPermission(Commands.LEVEL_ADMINS))
-                                .executes(SFCommands::executeRescan))
-                        .then(Commands.literal("repair")
-                                .requires(source -> source.hasPermission(Commands.LEVEL_ADMINS))
-                                .then(Commands.literal("scan").executes(ctx -> executeRepair(ctx, false)))
-                                .then(Commands.literal("apply").executes(ctx -> executeRepair(ctx, true)))
-                                .then(Commands.literal("inspect")
+                        .then(net.minecraft.commands.Commands.literal("open")
+                                .requires(source -> source.hasPermission(net.minecraft.commands.Commands.LEVEL_ADMINS))
+                                .executes(Commands::executeOpenGui))
+                        .then(net.minecraft.commands.Commands.literal("rescan")
+                                .requires(source -> source.hasPermission(net.minecraft.commands.Commands.LEVEL_ADMINS))
+                                .executes(Commands::executeRescan))
+                        .then(net.minecraft.commands.Commands.literal("repair")
+                                .requires(source -> source.hasPermission(net.minecraft.commands.Commands.LEVEL_ADMINS))
+                                .then(net.minecraft.commands.Commands.literal("scan")
+                                        .executes(ctx -> executeRepair(ctx, false)))
+                                .then(net.minecraft.commands.Commands.literal("apply")
+                                        .executes(ctx -> executeRepair(ctx, true)))
+                                .then(net.minecraft.commands.Commands.literal("inspect")
                                         .then(
                                                 argument("uuid", StringArgumentType.string())
                                                         .suggests((context, builder) -> {
@@ -85,7 +87,7 @@ public class SFCommands {
                                                             ).forEach(uuid -> builder.suggest(uuid.toString()));
                                                             return builder.buildFuture();
                                                         })
-                                                        .executes(SFCommands::executeInspect)
+                                                        .executes(Commands::executeInspect)
                                         )))
         );
     }
@@ -119,84 +121,25 @@ public class SFCommands {
     }
 
     private static int executeViewUuid(@NotNull CommandContext<CommandSourceStack> context) {
-        if (!context.getSource().isPlayer()) {
-            context.getSource().sendFailure(Component.translatable("sablefinder.message.not_player"));
-            return 1;
-
-        }
-
-        try {
-            var entity = context.getSource().getEntityOrException();
-            if (entity instanceof ServerPlayer player) {
-                MinecraftServer server = context.getSource().getServer();
-                CompletableFuture.supplyAsync(() -> awaitClientResponse(player))
-                        .thenAcceptAsync(response -> {
-                            if (response == null) {
-                                context.getSource().sendFailure(Component.translatable("sablefinder.message.client_mod_missing"));
-                                return;
-                            }
-
-                            if (!isVersionCompatible(response)) {
-                                notifyVersionMismatch(player, response);
-                                return;
-                            }
-
-                            final Optional<UUID> selectedUuid;
-                            try {
-                                selectedUuid = Optional.of(UUID.fromString(context.getArgument("uuid", String.class)));
-                            } catch (Exception e) {
-                                context.getSource().sendFailure(Component.translatable("sablefinder.message.invalid_uuid"));
-                                return;
-                            }
-
-                            server.execute(() -> PacketDistributor.sendToPlayer(player, new OpenGUIPacket(selectedUuid)));
-                        }, server);
-            } else {
-                context.getSource().sendFailure(Component.translatable("sablefinder.message.not_player"));
-                return 0;
+        safeExecution(context, player -> {
+            final UUID uuid;
+            try {
+                uuid = UUID.fromString(context.getArgument("uuid", String.class));
+            } catch (Exception e) {
+                context.getSource().sendFailure(Component.translatable("sablefinder.message.invalid_uuid"));
+                return;
             }
-        } catch (Exception e) {
-            context.getSource().sendFailure(Component.translatable("sablefinder.message.command_error", e.getMessage()));
-            SableFinder.LOGGER.error("An error occurred while executing the SableFinder command", e);
-        }
 
-        return 0;
+            PacketDistributor.sendToPlayer(player, new OpenGUIPacket(Optional.of(uuid)));
+        });
+
+        return 1;
     }
 
     private static int executeOpenGui(@NotNull CommandContext<CommandSourceStack> context) {
-        if (!context.getSource().isPlayer()) {
-            context.getSource().sendFailure(Component.translatable("sablefinder.message.not_player"));
-            return 1;
-        }
+        safeExecution(context, player -> PacketDistributor.sendToPlayer(player, new OpenGUIPacket(Optional.empty())));
 
-        try {
-            var entity = context.getSource().getEntityOrException();
-            if (entity instanceof ServerPlayer player) {
-                MinecraftServer server = context.getSource().getServer();
-                CompletableFuture.supplyAsync(() -> awaitClientResponse(player))
-                        .thenAcceptAsync(response -> {
-                            if (response == null) {
-                                context.getSource().sendFailure(Component.literal("Client does not have the SableFinder mod installed."));
-                                return;
-                            }
-
-                            if (!isVersionCompatible(response)) {
-                                notifyVersionMismatch(player, response);
-                                return;
-                            }
-
-                            server.execute(() -> PacketDistributor.sendToPlayer(player, new OpenGUIPacket(Optional.empty())));
-                        }, server);
-            } else {
-                context.getSource().sendFailure(Component.translatable("sablefinder.message.not_player"));
-                return 0;
-            }
-        } catch (Exception e) {
-            context.getSource().sendFailure(Component.translatable("sablefinder.message.command_error", e.getMessage()));
-            SableFinder.LOGGER.error("An error occurred while executing the SableFinder command", e);
-        }
-
-        return 0;
+        return 1;
     }
 
     private static int executeTeleport(@NotNull CommandContext<CommandSourceStack> context) {
@@ -371,16 +314,18 @@ public class SFCommands {
         final String clientVersion = response.clientVersion();
 
         if (serverVersion.equals(clientVersion)) {
-            return true;
+            return false;
         }
 
         SableFinder.LOGGER.warn(
-                "Refusing to open the SableFinder UI for a client running version {} while the server runs {}",
+                "Refusing to open the SableFinder UI for a client running version '{}' while the server runs '{}' (lengths {} vs {})",
                 clientVersion,
-                serverVersion
+                serverVersion,
+                clientVersion.length(),
+                serverVersion.length()
         );
 
-        return false;
+        return true;
     }
 
     private static void notifyVersionMismatch(@NotNull ServerPlayer player, @NotNull CheckExistencePacket response) {
@@ -392,5 +337,39 @@ public class SFCommands {
                         SableFinder.getVersion()
                 )
         ));
+    }
+
+    /**
+     * Runs {@code callback} on the server thread only after confirming the player's client has
+     * the SableFinder mod installed and a matching version. Otherwise, the reason is reported and
+     * the callback is skipped.
+     */
+    private static void safeExecution(@NotNull CommandContext<CommandSourceStack> context, ISafeExecution callback) {
+        try {
+            var entity = context.getSource().getEntityOrException();
+            if (entity instanceof ServerPlayer player) {
+                MinecraftServer server = context.getSource().getServer();
+                CompletableFuture.supplyAsync(() -> awaitClientResponse(player))
+                        .thenAcceptAsync(response -> {
+                            if (response == null) {
+                                // A client without the mod cannot resolve our lang keys, so send a literal.
+                                context.getSource().sendFailure(Component.literal("The client does not have the SableFinder mod installed."));
+                                return;
+                            }
+
+                            if (isVersionCompatible(response)) {
+                                notifyVersionMismatch(player, response);
+                                return;
+                            }
+
+                            callback.safeExecute(player);
+                        }, server);
+            } else {
+                context.getSource().sendFailure(Component.translatable("sablefinder.message.not_player"));
+            }
+        } catch (Exception e) {
+            context.getSource().sendFailure(Component.translatable("sablefinder.message.command_error", e.getMessage()));
+            SableFinder.LOGGER.error("An error occurred while executing the SableFinder command", e);
+        }
     }
 }
