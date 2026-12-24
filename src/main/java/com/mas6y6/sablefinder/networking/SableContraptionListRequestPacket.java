@@ -5,6 +5,7 @@ import com.mas6y6.sablefinder.sable.SableUtils;
 import io.netty.buffer.ByteBuf;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
@@ -16,13 +17,15 @@ import org.jetbrains.annotations.NotNull;
 import java.util.Optional;
 import java.util.UUID;
 
-public record SableContraptionListRequestPacket(UUID requestId) implements RequestPayload<SableContraptionListResponsePacket> {
+public record SableContraptionListRequestPacket(UUID requestId, boolean byRecord) implements RequestPayload<SableContraptionListResponsePacket> {
     public static final CustomPacketPayload.Type<SableContraptionListRequestPacket> TYPE =
             new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(SableFinder.MODID, "request_contraption_list"));
 
     public static final StreamCodec<ByteBuf, SableContraptionListRequestPacket> STREAM_CODEC = StreamCodec.composite(
             UUIDUtil.STREAM_CODEC,
             SableContraptionListRequestPacket::requestId,
+            ByteBufCodecs.BOOL,
+            SableContraptionListRequestPacket::byRecord,
             SableContraptionListRequestPacket::new
     );
 
@@ -42,7 +45,9 @@ public record SableContraptionListRequestPacket(UUID requestId) implements Reque
                 try {
                     final MinecraftServer server = player.serverLevel().getServer();
                     ClientScanProgressPacket.send(player, true, Component.translatable("sablefinder.message.search.starting"));
-                    SableUtils.buildContraptionsTagAsync(server, Optional.of(player)).whenComplete((tag, error) -> {
+                    SableUtils.buildContraptionsTagAsync(server, Optional.of(player),
+                                    packet.byRecord() ? SableUtils.ScanMode.RECORD : SableUtils.ScanMode.POINTER)
+                            .whenComplete((tag, error) -> {
                         if (error != null) {
                             SableFinder.LOGGER.error("An error occurred while loading contraption list for player {}", player.getName().getString(), error);
                             ClientScanProgressPacket.send(player, false, Component.empty());

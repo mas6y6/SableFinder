@@ -54,11 +54,15 @@ public final class SableContraptionClient {
     }
 
     public static @NotNull CompletableFuture<CompoundTag> requestContraptionList() {
+        return requestContraptionList(false);
+    }
+
+    public static @NotNull CompletableFuture<CompoundTag> requestContraptionList(boolean byRecord) {
         if (!ClientPayloadHandler.allowOperation()) {
             return blocked();
         }
 
-        return PacketRequests.sendToServer(new SableContraptionListRequestPacket(PacketRequests.newId()))
+        return PacketRequests.sendToServer(new SableContraptionListRequestPacket(PacketRequests.newId(), byRecord))
                 .thenApply(SableContraptionListResponsePacket::sableContraptions);
     }
 
@@ -76,10 +80,14 @@ public final class SableContraptionClient {
      * The handle keeps the request id so the search can be cancelled.
      */
     public static @NotNull SearchRequest search(SearchFilters filters) {
+        return search(filters, false);
+    }
+
+    public static @NotNull SearchRequest search(SearchFilters filters, boolean byRecord) {
         final UUID requestId = PacketRequests.newId();
 
         final CompletableFuture<CompoundTag> future = ClientPayloadHandler.allowOperation()
-                ? PacketRequests.sendToServer(new SearchForContraptionsRequestPacket(requestId, filters))
+                ? PacketRequests.sendToServer(new SearchForContraptionsRequestPacket(requestId, filters, byRecord))
                         .thenApply(SearchForContraptionsResponsePacket::contraptions)
                 : blocked();
 

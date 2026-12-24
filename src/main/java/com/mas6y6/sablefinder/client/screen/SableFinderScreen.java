@@ -19,6 +19,7 @@ import io.wispforest.owo.ui.container.ScrollContainer;
 import io.wispforest.owo.ui.core.*;
 import io.wispforest.owo.ui.util.UISounds;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.components.toasts.SystemToast;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -47,6 +48,7 @@ public class SableFinderScreen extends BaseOwoScreen<FlowLayout> {
     private final Map<UUID, Integer> contraptionIndices = new HashMap<>();
     private final @Nullable UUID initiallySelectedId;
     private final boolean refreshOnOpen;
+    private boolean searchByRecord = false;
     private final boolean rightSidebarCollapsed = false;
     private @Nullable CompoundTag sableContraptionsCompoundTag;
     private boolean initialReselectionPending;
@@ -127,7 +129,7 @@ public class SableFinderScreen extends BaseOwoScreen<FlowLayout> {
         this.isSearchResults = false;
         setListRefreshInProgress(true);
 
-        SableContraptionClient.requestContraptionList().whenComplete((tag, error) ->
+        SableContraptionClient.requestContraptionList(searchByRecord).whenComplete((tag, error) ->
                 executeOnClientThread(() -> {
                     setListRefreshInProgress(false);
 
@@ -629,7 +631,7 @@ public class SableFinderScreen extends BaseOwoScreen<FlowLayout> {
                 button -> refreshContraptionList()
         );
         updateRefreshButtonLabelAndTooltip();
-        refreshButton.horizontalSizing(Sizing.fixed(60));
+        refreshButton.horizontalSizing(Sizing.fixed(70));
         refreshButton.verticalSizing(Sizing.fixed(17));
         footer.child(refreshButton);
 
@@ -641,15 +643,22 @@ public class SableFinderScreen extends BaseOwoScreen<FlowLayout> {
         closeButton.verticalSizing(Sizing.fixed(17));
         footer.child(closeButton);
 
-        ButtonComponent guideButton = Components.button(
-                Component.translatable("sablefinder.ui.button.guide"),
+        ButtonComponent scanModeButton = Components.button(
+                Component.translatable(searchByRecord ? "sablefinder.ui.button.scan_record" : "sablefinder.ui.button.scan_pointer"),
                 button -> {
-                    SystemToast.addOrUpdate(Minecraft.getInstance().getToasts(), SableFinderClient.SYSTEM_TOAST_ID, Component.translatable("sablefinder.ui.coming_soon"), Component.empty());
+                    searchByRecord = !searchByRecord;
+                    button.setMessage(Component.translatable(
+                            searchByRecord ? "sablefinder.ui.button.scan_record" : "sablefinder.ui.button.scan_pointer"));
                 }
         );
-        guideButton.horizontalSizing(Sizing.fixed(40));
-        guideButton.verticalSizing(Sizing.fixed(17));
-        footer.child(guideButton);
+        scanModeButton.setTooltip(
+                Tooltip.create(
+                        Component.translatable("sablefinder.ui.tooltip.scan_mode")
+                )
+        );
+        scanModeButton.horizontalSizing(Sizing.fixed(80));
+        scanModeButton.verticalSizing(Sizing.fixed(17));
+        footer.child(scanModeButton);
 
         return footer;
     }

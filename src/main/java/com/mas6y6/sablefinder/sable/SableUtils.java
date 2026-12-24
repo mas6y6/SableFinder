@@ -79,6 +79,15 @@ public class SableUtils {
         return thread;
     });
 
+    /**
+     * How a scan enumerates contraptions.
+     * {@link #POINTER} walks the holding-chunk index (fast, but misses un-indexed records and can
+     * duplicate when several chunks index the same record). {@link #RECORD} reads every record in
+     * every storage file, so lost/un-indexed contraptions are found and each physical record is
+     * read exactly once.
+     */
+    public enum ScanMode { POINTER, RECORD }
+
     private static final AtomicBoolean SUGGESTION_CACHE_REFRESH_IN_FLIGHT = new AtomicBoolean(false);
 
     /** How often the scan reports its running count when a progress callback is supplied. */
@@ -161,6 +170,12 @@ public class SableUtils {
     public static @NotNull CompletableFuture<List<SableContraptionData>> getAllContraptionsAsync(
             @NotNull MinecraftServer server, AtomicBoolean cancelled, Optional<ServerPlayer> player,
             @Nullable Consumer<Integer> progress) {
+        return getAllContraptionsAsync(server, cancelled, player, progress, ScanMode.POINTER);
+    }
+
+    public static @NotNull CompletableFuture<List<SableContraptionData>> getAllContraptionsAsync(
+            @NotNull MinecraftServer server, AtomicBoolean cancelled, Optional<ServerPlayer> player,
+            @Nullable Consumer<Integer> progress, @NotNull ScanMode mode) {
         // Sable's SubLevelStorage caches are not thread-safe, so the disk read runs on a worker
         // thread using its own file handles; plan capture and result merging stay on the server thread.
         final CompletableFuture<List<SableContraptionData>> future = new CompletableFuture<>();
@@ -173,7 +188,9 @@ public class SableUtils {
                         final List<List<StoredSubLevelRecord>> perLevel = new ArrayList<>(plan.size());
                         for (final LevelScan scan : plan) {
                             checkCancelled(cancelled, player);
-                            perLevel.add(readStoredSubLevels(scan.storage(), cancelled, player, progress));
+                            perLevel.add(mode == ScanMode.RECORD
+                                    ? readStoredRecordsByRecord(scan.storage(), cancelled, player, progress)
+                                    : readStoredSubLevels(scan.storage(), cancelled, player, progress));
                         }
                         server.execute(() -> {
                             try {
@@ -667,6 +684,75 @@ public class SableUtils {
         }
     }
 
+    /**
+     * RECORD mode: reads every record in every storage file of one level, independent of the
+     * holding-chunk index. Each physical record is read once, so un-indexed (lost) contraptions are
+     * found and pointer duplicates cannot occur. The chunkPos is derived from the record's pose.
+     */
+    private static @NotNull List<StoredSubLevelRecord> readStoredRecordsByRecord(
+            @NotNull SubLevelStorage storage,
+            @Nullable AtomicBoolean cancelled,
+            Optional<ServerPlayer> player,
+            @Nullable Consumer<Integer> progress) {
+        final Path folder = storage.getFolder();
+        final File[] storageFiles = folder.toFile().listFiles((dir, name) -> name.endsWith(SubLevelStorageFile.FILE_EXTENSION));
+        final List<StoredSubLevelRecord> records = new ArrayList<>();
+        if (storageFiles == null) {
+            return records;
+        }
+
+        for (final File storageFile : storageFiles) {
+            checkCancelled(cancelled, player);
+
+            final String fileName = storageFile.getName();
+            final String withoutExtension = fileName.substring(0, fileName.length() - SubLevelStorageFile.FILE_EXTENSION.length());
+            final String[] parts = withoutExtension.split("\\.");
+            // r.X.Z.<storageIndex>.slvls
+            if (parts.length != 4) {
+                continue;
+            }
+
+            final short storageIndex;
+            try {
+                storageIndex = Short.parseShort(parts[3]);
+            } catch (final NumberFormatException e) {
+                continue;
+            }
+
+            final String regionFileName = "r." + parts[1] + "." + parts[2] + SubLevelRegionFile.FILE_EXTENSION;
+
+            try (final SubLevelStorageFile sf = new SubLevelStorageFile(
+                    folder.resolve(fileName),
+                    folder.resolve("r." + parts[1] + "." + parts[2] + "." + storageIndex + ".s"))) {
+                final int capacity = sf.getTotalIndexCapacity();
+                for (int index = 0; index < capacity; index++) {
+                    checkCancelled(cancelled, player);
+                    final CompoundTag tag = sf.read(index);
+                    if (tag == null) {
+                        continue;
+                    }
+                    final SubLevelData data = SubLevelSerializer.fromData(tag);
+                    if (data == null) {
+                        continue;
+                    }
+                    records.add(new StoredSubLevelRecord(
+                            chunkPosOf(data),
+                            new SavedSubLevelPointer(storageIndex, (short) index),
+                            data,
+                            regionFileName
+                    ));
+                    if (progress != null) {
+                        progress.accept(records.size());
+                    }
+                }
+            } catch (final IOException e) {
+                SableFinder.LOGGER.warn("Failed to read sub-level storage file {}", storageFile, e);
+            }
+        }
+
+        return records;
+    }
+
     /** Merges the worker-thread read records with the server-thread plan snapshots. */
     private static @NotNull List<SableContraptionData> mergeScanned(
             @NotNull List<List<StoredSubLevelRecord>> perLevel,
@@ -705,7 +791,11 @@ public class SableUtils {
     }
 
     public static @NotNull CompletableFuture<CompoundTag> buildContraptionsTagAsync(@NotNull MinecraftServer server, Optional<ServerPlayer> player) {
-        return getAllContraptionsAsync(server, null, player)
+        return buildContraptionsTagAsync(server, player, ScanMode.POINTER);
+    }
+
+    public static @NotNull CompletableFuture<CompoundTag> buildContraptionsTagAsync(@NotNull MinecraftServer server, Optional<ServerPlayer> player, @NotNull ScanMode mode) {
+        return getAllContraptionsAsync(server, null, player, null, mode)
                 .thenApply(contraptions -> buildContraptionsTag(contraptions, player));
     }
 

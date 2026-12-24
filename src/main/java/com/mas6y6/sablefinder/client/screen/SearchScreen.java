@@ -117,6 +117,8 @@ public class SearchScreen extends BaseOwoScreen<FlowLayout> {
 
     private final ButtonComponent searchButton =
             Components.button(Component.translatable("sablefinder.ui.button.search"), button -> onSearchButtonPressed());
+
+    private boolean searchByRecord = false;
     private final ButtonComponent resetButton =
             Components.button(Component.translatable("sablefinder.ui.button.reset"), button -> resetFilters());
     private final ButtonComponent closeButton =
@@ -286,6 +288,18 @@ public class SearchScreen extends BaseOwoScreen<FlowLayout> {
         searchButton.horizontalSizing(Sizing.fixed(70));
         searchButton.verticalSizing(Sizing.fixed(16));
         header.child(searchButton);
+
+        final ButtonComponent scanModeButton = Components.button(
+                Component.translatable(searchByRecord ? "sablefinder.ui.button.scan_record" : "sablefinder.ui.button.scan_pointer"),
+                button -> {
+                    searchByRecord = !searchByRecord;
+                    button.setMessage(Component.translatable(
+                            searchByRecord ? "sablefinder.ui.button.scan_record" : "sablefinder.ui.button.scan_pointer"));
+                }
+        );
+        scanModeButton.horizontalSizing(Sizing.fixed(80));
+        scanModeButton.verticalSizing(Sizing.fixed(16));
+        header.child(scanModeButton);
 
         resetButton.horizontalSizing(Sizing.fixed(52));
         resetButton.verticalSizing(Sizing.fixed(16));
@@ -702,7 +716,7 @@ public class SearchScreen extends BaseOwoScreen<FlowLayout> {
         closeBlockPicker();
         setSearching(true);
 
-        final SearchRequest request = SableContraptionClient.search(filters);
+        final SearchRequest request = SableContraptionClient.search(filters, searchByRecord);
         activeSearch = request;
 
         request.future().whenComplete((tag, error) ->

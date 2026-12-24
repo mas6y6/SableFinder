@@ -180,6 +180,8 @@
   "sablefinder.message.repair.apply_warning": "§eRepair apply mutates Sable storage. Back up your world (especially the sublevels folder) before continuing.",
   "sablefinder.message.repair.confirm_button": "§a[Confirm repair apply]",
   "sablefinder.message.repair.confirm_hover": "Click to run /sablefinder repair apply confirm",
+  "sablefinder.ui.button.scan_pointer": "Scan: Pointer",
+  "sablefinder.ui.button.scan_record": "Scan: Record",
   "sablefinder.message.teleport.success": "Loaded and teleported to contraption %s.",
   "sablefinder.message.teleport.not_found": "Contraption %s was not found in Sable storage.",
   "sablefinder.message.teleport.load_failed": "Sable could not load contraption %s. Check the server log.",
@@ -224,5 +226,6 @@
   "sablefinder.ui.search.dimensions": "Dimensions",
   "sablefinder.ui.search.dimension.select": "Select dimension...",
   "sablefinder.ui.search.dimension.none": "No dimensions available",
-  "sablefinder.message.teleport.failed": "Failed to teleport to contraption %s"
+  "sablefinder.message.teleport.failed": "Failed to teleport to contraption %s",
+  "sablefinder.ui.tooltip.scan_mode": "Determines the scanning type for sableFinder\nIf you dont know what this does its best to leave this at Pointer"
 }

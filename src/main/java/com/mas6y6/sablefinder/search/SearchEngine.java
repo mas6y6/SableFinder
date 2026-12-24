@@ -107,7 +107,8 @@ public class SearchEngine {
         try {
             progress.stage(Component.translatable("sablefinder.message.search.starting"));
             ClientScanProgressPacket.send(requester.orElse(null), true, Component.translatable("sablefinder.message.search.starting"));
-            scan = SableUtils.getAllContraptionsAsync(server, cancelled, requester, progress::scanned);
+            scan = SableUtils.getAllContraptionsAsync(server, cancelled, requester, progress::scanned,
+                    packet.byRecord() ? SableUtils.ScanMode.RECORD : SableUtils.ScanMode.POINTER);
         } catch (Exception exception) {
             ACTIVE_SEARCHES.remove(packet.requestId());
             SableFinder.LOGGER.error("Failed to start a contraption search", exception);
