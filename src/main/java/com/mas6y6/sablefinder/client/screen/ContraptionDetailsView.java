@@ -55,6 +55,10 @@ final class ContraptionDetailsView {
 
         detailsContent.child(new ActionsCard(callbacks).build(data));
 
+        detailsContent.child(new PoseCard().build(data));
+
+        new MotionCard().build(data).ifPresent(detailsContent::child);
+
         if (SimulatedCompat.isInstalled()) {
             detailsContent.child(new SimulatedCompatCard().build(data, callbacks));
         }
@@ -63,11 +67,8 @@ final class ContraptionDetailsView {
             detailsContent.child(new AeroClaimsCompatCard().build(data, callbacks));
         }
 
-        detailsContent.child(new PoseCard().build(data));
-
         detailsContent.child(new StorageCard().build(data));
 
-        new MotionCard().build(data).ifPresent(detailsContent::child);
         new DependenciesCard(callbacks).build(data).ifPresent(detailsContent::child);
         detailsContent.child(new DebugCard().build(data));
     }
