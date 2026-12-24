@@ -182,6 +182,7 @@
   "sablefinder.message.repair.confirm_hover": "Click to run /sablefinder repair apply confirm",
   "sablefinder.ui.button.scan_pointer": "Scan: Pointer",
   "sablefinder.ui.button.scan_record": "Scan: Record",
+  "sablefinder.ui.tooltip.scan_mode_tooltip": "Pointer: walks Sable's holding-chunk index (fast, but can miss un-indexed records and show duplicates). Record: reads every record in the storage files (slower, but finds lost contraptions and never duplicates).",
   "sablefinder.message.teleport.success": "Loaded and teleported to contraption %s.",
   "sablefinder.message.teleport.not_found": "Contraption %s was not found in Sable storage.",
   "sablefinder.message.teleport.load_failed": "Sable could not load contraption %s. Check the server log.",
@@ -227,5 +228,5 @@
   "sablefinder.ui.search.dimension.select": "Select dimension...",
   "sablefinder.ui.search.dimension.none": "No dimensions available",
   "sablefinder.message.teleport.failed": "Failed to teleport to contraption %s",
-  "sablefinder.ui.tooltip.scan_mode": "Determines the scanning type for sableFinder\nIf you dont know what this does its best to leave this at Pointer"
+  "sablefinder.ui.tooltip.scan_mode_tooltip": "Determines the scanning type for sableFinder\nIf you dont know what this does its best to leave this at Pointer"
 }

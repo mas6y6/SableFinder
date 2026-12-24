@@ -1,7 +1,6 @@
 package com.mas6y6.sablefinder.client.screen;
 
 import com.mas6y6.sablefinder.Keybinds;
-import com.mas6y6.sablefinder.SableFinderClient;
 import com.mas6y6.sablefinder.client.ClientPayloadHandler;
 import com.mas6y6.sablefinder.client.SableContraptionClient;
 import com.mas6y6.sablefinder.compat.AeroClaimsCompat;
@@ -651,13 +650,12 @@ public class SableFinderScreen extends BaseOwoScreen<FlowLayout> {
                             searchByRecord ? "sablefinder.ui.button.scan_record" : "sablefinder.ui.button.scan_pointer"));
                 }
         );
-        scanModeButton.setTooltip(
-                Tooltip.create(
-                        Component.translatable("sablefinder.ui.tooltip.scan_mode")
-                )
+        scanModeButton.tooltip(
+                Component.translatable("sablefinder.ui.tooltip.scan_mode_tooltip")
         );
         scanModeButton.horizontalSizing(Sizing.fixed(80));
         scanModeButton.verticalSizing(Sizing.fixed(17));
+        scanModeButton.tooltip(Component.translatable("sablefinder.ui.tooltip.scan_mode_tooltip"));
         footer.child(scanModeButton);
 
         return footer;

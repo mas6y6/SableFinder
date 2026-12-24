@@ -54,9 +54,7 @@ public class SableUtils {
     }
 
     private static void report(@Nullable Optional<ServerPlayer> player, @NotNull String errorKey, @NotNull Component message) {
-        if (player == null) {
-            return;
-        }
+        assert Objects.requireNonNull(player).isPresent();
 
         player.ifPresent(target -> {
             final MinecraftServer server = target.getServer();
@@ -96,53 +94,61 @@ public class SableUtils {
     private static volatile @NotNull List<UUID> cachedContraptionUuids = List.of();
     private static volatile long cachedContraptionUuidsAt = 0L;
 
-    // Full record cache populated by each successful storage scan. Single-contraption lookups
-    // (UI ping, lock toggle, teleport fallback) read from here instead of rescanning storage.
-    private static volatile @NotNull List<SableContraptionData> cachedContraptions = List.of();
-    private static volatile long cachedContraptionsAt = 0L;
+    private static volatile @NotNull List<SableContraptionData> cachedContraptionsPointer = List.of();
+    private static volatile long cachedContraptionsPointerAt = 0L;
+    private static volatile @NotNull List<SableContraptionData> cachedContraptionsRecord = List.of();
+    private static volatile long cachedContraptionsRecordAt = 0L;
 
     public static void invalidateContraptionUuidCache() {
         cachedContraptionUuids = List.of();
         cachedContraptionUuidsAt = 0L;
-        cachedContraptions = List.of();
-        cachedContraptionsAt = 0L;
+        cachedContraptionsPointer = List.of();
+        cachedContraptionsPointerAt = 0L;
+        cachedContraptionsRecord = List.of();
+        cachedContraptionsRecordAt = 0L;
     }
 
-    /** Returns the record cache while it is still fresh, otherwise null. */
-    private static @Nullable List<SableContraptionData> freshContraptionCache() {
-        if (System.currentTimeMillis() - cachedContraptionsAt > ConfigServer.contraptionDataCacheTtlMs()) {
+    /** Returns the record cache for {@code mode} while it is still fresh, otherwise null. */
+    private static @Nullable List<SableContraptionData> freshContraptionCache(@NotNull ScanMode mode) {
+        final long at = mode == ScanMode.RECORD ? cachedContraptionsRecordAt : cachedContraptionsPointerAt;
+        if (System.currentTimeMillis() - at > ConfigServer.contraptionDataCacheTtlMs()) {
             return null;
         }
-        return cachedContraptions;
+        return mode == ScanMode.RECORD ? cachedContraptionsRecord : cachedContraptionsPointer;
     }
 
-    /** Replaces (or adds) a single record in the cache so lock/delete updates stay fresh without a full scan. */
+    /** Replaces (or adds) a single record in both mode caches so lock/delete updates stay fresh. */
     public static void updateCachedContraption(@NotNull SableContraptionData data) {
-        List<SableContraptionData> current = cachedContraptions;
+        cachedContraptionsPointer = upsert(cachedContraptionsPointer, data);
+        cachedContraptionsRecord = upsert(cachedContraptionsRecord, data);
+    }
+
+    /** Removes a single record from both mode caches (e.g. after deletion). */
+    public static void removeCachedContraption(@NotNull UUID uuid) {
+        cachedContraptionsPointer = removeFrom(cachedContraptionsPointer, uuid);
+        cachedContraptionsRecord = removeFrom(cachedContraptionsRecord, uuid);
+    }
+
+    private static @NotNull List<SableContraptionData> upsert(@NotNull List<SableContraptionData> current, @NotNull SableContraptionData data) {
         for (int i = 0; i < current.size(); i++) {
             if (current.get(i).uuid().equals(data.uuid())) {
-                List<SableContraptionData> updated = new ArrayList<>(current);
+                final List<SableContraptionData> updated = new ArrayList<>(current);
                 updated.set(i, data);
-                cachedContraptions = List.copyOf(updated);
-                return;
+                return List.copyOf(updated);
             }
         }
-
-        List<SableContraptionData> updated = new ArrayList<>(current);
+        final List<SableContraptionData> updated = new ArrayList<>(current);
         updated.add(data);
-        cachedContraptions = List.copyOf(updated);
+        return List.copyOf(updated);
     }
 
-    /** Removes a single record from the cache (e.g. after deletion). */
-    public static void removeCachedContraption(@NotNull UUID uuid) {
-        List<SableContraptionData> current = cachedContraptions;
+    private static @NotNull List<SableContraptionData> removeFrom(@NotNull List<SableContraptionData> current, @NotNull UUID uuid) {
         if (current.stream().noneMatch(c -> c.uuid().equals(uuid))) {
-            return;
+            return current;
         }
-
-        List<SableContraptionData> updated = new ArrayList<>(current);
+        final List<SableContraptionData> updated = new ArrayList<>(current);
         updated.removeIf(c -> c.uuid().equals(uuid));
-        cachedContraptions = List.copyOf(updated);
+        return List.copyOf(updated);
     }
 
     /**
@@ -207,11 +213,18 @@ public class SableUtils {
                 future.completeExceptionally(t);
             }
         });
-        // Cache the completed scan so single-contraption lookups do not rescan storage.
+        // Cache the completed scan per mode so single-contraption lookups do not rescan storage.
         future.whenComplete((list, error) -> {
             if (error == null && list != null) {
-                cachedContraptions = List.copyOf(list);
-                cachedContraptionsAt = System.currentTimeMillis();
+                final List<SableContraptionData> copy = List.copyOf(list);
+                final long now = System.currentTimeMillis();
+                if (mode == ScanMode.RECORD) {
+                    cachedContraptionsRecord = copy;
+                    cachedContraptionsRecordAt = now;
+                } else {
+                    cachedContraptionsPointer = copy;
+                    cachedContraptionsPointerAt = now;
+                }
             }
         });
         return future;
@@ -487,7 +500,7 @@ public class SableUtils {
     /** Builds the extra data for a scanned contraption; lock lives in SimulatedData and must not be null. */
     private static ExtraSableContraptionData extraDataFor(final LevelScan scan, final UUID contraptionUUID) {
         AtomicReference<ExtraSableContraptionData.AeroClaimsData> aeroClaimsData = new AtomicReference<>(new ExtraSableContraptionData.AeroClaimsData(
-                false, false,0,0, "unknown", "unknown"));;
+                false, false,0,0, "unknown", "unknown"));
 
         AeroClaimsCompat.getInstance().flatMap(compat -> compat.getClaim(contraptionUUID)).ifPresent((claim) -> {
             var claimOwnerUsername = "unknown";
@@ -827,10 +840,13 @@ public class SableUtils {
     }
 
     public static @NotNull CompletableFuture<SableContraptionData> getContraptionAsync(@NotNull MinecraftServer server, UUID uuid, Optional<ServerPlayer> player) {
-        // Serve from the record cache when it is fresh and actually contains the UUID, so a
+        // Serve from a fresh record cache (either mode) when it contains the UUID, so a
         // single-contraption ping never triggers a full storage scan. A cache miss falls through.
-        final List<SableContraptionData> cached = freshContraptionCache();
-        if (cached != null) {
+        for (final ScanMode mode : ScanMode.values()) {
+            final List<SableContraptionData> cached = freshContraptionCache(mode);
+            if (cached == null) {
+                continue;
+            }
             final SableContraptionData hit = cached.stream()
                     .filter(contraption -> contraption.uuid().equals(uuid))
                     .findFirst()

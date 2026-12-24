@@ -299,6 +299,7 @@ public class SearchScreen extends BaseOwoScreen<FlowLayout> {
         );
         scanModeButton.horizontalSizing(Sizing.fixed(80));
         scanModeButton.verticalSizing(Sizing.fixed(16));
+        scanModeButton.tooltip(Component.translatable("sablefinder.ui.tooltip.scan_mode_tooltip"));
         header.child(scanModeButton);
 
         resetButton.horizontalSizing(Sizing.fixed(52));
