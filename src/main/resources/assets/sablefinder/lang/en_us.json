@@ -220,5 +220,6 @@
   "sablefinder.ui.search.dimension": "Match Dimension",
   "sablefinder.ui.search.dimensions": "Dimensions",
   "sablefinder.ui.search.dimension.select": "Select dimension...",
-  "sablefinder.ui.search.dimension.none": "No dimensions available"
+  "sablefinder.ui.search.dimension.none": "No dimensions available",
+  "sablefinder.message.teleport.failed": "Failed to teleport to contraption %s"
 }

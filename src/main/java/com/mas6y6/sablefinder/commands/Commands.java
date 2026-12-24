@@ -99,7 +99,7 @@ public class Commands {
         final ServerPlayer player = context.getSource().getPlayer();
 
         SableUtils.invalidateContraptionUuidCache();
-        ClientScanProgressPacket.send(player, true, Component.translatable("sablefinder.message.search.starting"));
+        context.getSource().sendSystemMessage(Component.literal("§7[§6SableFinder§7]§r Rescanning... ( This may take a bit )"));
 
         SableUtils.getAllContraptionsAsync(server, null, player == null ? Optional.empty() : Optional.of(player))
                 .whenComplete((list, error) -> server.execute(() -> {
@@ -112,7 +112,7 @@ public class Commands {
                     }
 
                     context.getSource().sendSuccess(
-                            () -> Component.literal("[SableFinder] Rescan complete: " + list.size() + " contraptions cached."),
+                            () -> Component.literal("§7[§6SableFinder§7]§r Rescan complete: " + list.size() + " contraptions cached."),
                             false
                     );
                 }));
@@ -206,7 +206,7 @@ public class Commands {
             }
 
             context.getSource().sendSuccess(
-                    () -> Component.translatable("sablefinder.message.teleport.success", uuid.toString()),
+                    () -> Component.literal("§7[§6SableFinder§7]§r ").append(Component.translatable("sablefinder.message.teleport.success", uuid.toString())),
                     false
             );
         });
@@ -223,26 +223,35 @@ public class Commands {
 
         final MinecraftServer server = context.getSource().getServer();
         Optional<ServerPlayer> player = Optional.ofNullable(context.getSource().getPlayer());
-        context.getSource().sendSystemMessage(Component.literal("[SableFinder] Inspecting contraption " + uuid + "..."));
+        context.getSource().sendSystemMessage(Component.literal("§7[§6SableFinder§7]§r Inspecting contraption " + uuid + "..."));
 
         try {
             SableStorageRepair.InspectionReport report = SableStorageRepair.inspect(server, uuid, player);
-            context.getSource().sendSystemMessage(Component.literal("[SableFinder] Inspect: " + report.summary()));
+            context.getSource().sendSystemMessage(Component.literal("=================§7[§6SableFinder§7]§r===================="));
+            context.getSource().sendSystemMessage(Component.literal("Mode: Inspect"));
+            context.getSource().sendSystemMessage(Component.empty());
+            context.getSource().sendSystemMessage(Component.literal("Target UUID: " + report.uuid()));
+            context.getSource().sendSystemMessage(Component.literal("Findings: " + report.details().size() + " finding(s)"));
+
+            context.getSource().sendSystemMessage(Component.empty());
+
             for (String detail : report.details()) {
-                context.getSource().sendSystemMessage(Component.literal("[SableFinder] - " + detail));
+                context.getSource().sendSystemMessage(Component.literal("- " + detail));
             }
+
+            context.getSource().sendSystemMessage(Component.literal("================================================="));
 
             try {
                 java.nio.file.Path reportPath = com.mas6y6.sablefinder.sable.SaveReport.save(server, report);
-                context.getSource().sendSystemMessage(Component.literal("[SableFinder] Report saved: " + reportPath.toAbsolutePath()));
+                context.getSource().sendSystemMessage(Component.literal("§7[§6SableFinder§7]§r Report saved: " + reportPath.toAbsolutePath()));
             } catch (Exception e) {
                 SableFinder.LOGGER.error("Failed to save SableFinder inspection report", e);
-                context.getSource().sendSystemMessage(Component.literal("[SableFinder] Failed to save report: " + e.getMessage()));
+                context.getSource().sendSystemMessage(Component.literal("§7[§6SableFinder§7]§r Failed to save report: " + e.getMessage()));
             }
             return 1;
         } catch (Exception e) {
             SableFinder.LOGGER.error("Sable contraption inspection failed for {}", uuid, e);
-            context.getSource().sendFailure(Component.literal("[SableFinder] Inspect failed: " + e.getMessage()));
+            context.getSource().sendFailure(Component.literal("§7[§6SableFinder§7]§r Inspect failed: " + e.getMessage()));
             return 0;
         }
     }
@@ -250,43 +259,94 @@ public class Commands {
     private static int executeRepair(@NotNull CommandContext<CommandSourceStack> context, boolean apply) {
         MinecraftServer server = context.getSource().getServer();
         Optional<ServerPlayer> player = Optional.ofNullable(context.getSource().getPlayer());
-        context.getSource().sendSystemMessage(Component.literal("[SableFinder] " + (apply ? "Applying" : "Scanning") + " Sable storage pointer repair... (backup world first)"));
+        context.getSource().sendSystemMessage(Component.literal("§7[§6SableFinder§7]§r " + (apply ? "Applying" : "Scanning") + " Sable storage pointers... (backup world first)"));
 
         try {
             SableStorageRepair.RepairReport report = apply
                     ? SableStorageRepair.apply(server, player)
                     : SableStorageRepair.scan(server, player);
 
-            context.getSource().sendSystemMessage(Component.literal("[SableFinder] Repair " + (apply ? "apply" : "scan") + ": " + report.summary()));
+            context.getSource().sendSystemMessage(Component.literal("=================§7[§6SableFinder§7]§r===================="));
+            if (apply) {
+                context.getSource().sendSystemMessage(Component.literal("Mode: Apply repairs"));
+            } else {
+                context.getSource().sendSystemMessage(Component.literal("Mode: Scan"));
+            }
+            context.getSource().sendSystemMessage(Component.empty());
+            context.getSource().sendSystemMessage(Component.literal("Scanned Records: " + report.scannedRecords()));
+            context.getSource().sendSystemMessage(Component.literal("Scanned Pointers: " + report.scannedPointers()));
+            context.getSource().sendSystemMessage(Component.literal("Skipped Loaded contraptions: " + ( report.loadedSkipped() > 0 ? "§e" : ""  ) + report.loadedSkipped()));
+
+            context.getSource().sendSystemMessage(Component.empty());
+
+            context.getSource().sendSystemMessage(
+                    Component.literal("Dangling Pointers: "
+                    + ( report.danglingPointers() > 0 ? "§c" : ""  )
+                            + report.danglingPointers())
+            );
+
+            context.getSource().sendSystemMessage(
+                    Component.literal("Duplicate Pointers: "
+                            + ( report.duplicatePointers() > 0 ? "§c" : ""  )
+                            + report.duplicatePointers())
+            );
+
+            context.getSource().sendSystemMessage(
+                    Component.literal("Misplaced Pointers: "
+                            + ( report.misplacedPointers() > 0 ? "§c" : ""  )
+                            + report.misplacedPointers())
+            );
+
+            context.getSource().sendSystemMessage(
+                    Component.literal("Unreadable Records: "
+                            + ( report.unreadableRecords() > 0 ? "§c" : ""  )
+                            + report.unreadableRecords())
+            );
+
+            context.getSource().sendSystemMessage(Component.empty());
+
+            if (apply) {
+                context.getSource().sendSystemMessage(Component.literal("Fixed: "
+                        + ( report.fixed() > 0 ? "§a" : ""  )
+                        + report.fixed()));
+            }
+
+            context.getSource().sendSystemMessage(Component.empty());
+
+            context.getSource().sendSystemMessage(Component.literal("Findings: " + report.details().size() + " finding(s)"));
+
+            context.getSource().sendSystemMessage(Component.empty());
             int shown = 0;
             for (String detail : report.details()) {
                 if (shown++ >= 20) {
-                    context.getSource().sendSystemMessage(Component.literal("[SableFinder] ... " + (report.details().size() - 20) + " more (see log)"));
+                    context.getSource().sendSystemMessage(Component.literal(" ... " + (report.details().size() - 20) + " more (see log)"));
                     break;
                 }
-                context.getSource().sendSystemMessage(Component.literal("[SableFinder] - " + detail));
+                context.getSource().sendSystemMessage(Component.literal(" - " + detail));
             }
             for (String detail : report.details()) {
-                SableFinder.LOGGER.info("[SableRepair] {}", detail);
+                SableFinder.LOGGER.info("§7[§6SableFinder§7]§r {}", detail);
             }
+
+            context.getSource().sendSystemMessage(Component.literal("================================================="));
             java.nio.file.Path reportPath = null;
             try {
                 reportPath = com.mas6y6.sablefinder.sable.SaveReport.save(server, report);
-                context.getSource().sendSystemMessage(Component.literal("[SableFinder] Report saved: " + reportPath.toAbsolutePath()));
+                context.getSource().sendSystemMessage(Component.literal("§7[§6SableFinder§7]§r Report saved: " + reportPath.toAbsolutePath()));
             } catch (Exception e) {
                 SableFinder.LOGGER.error("Failed to save SableFinder repair report", e);
-                context.getSource().sendSystemMessage(Component.literal("[SableFinder] Failed to save report: " + e.getMessage()));
+                context.getSource().sendSystemMessage(Component.literal("§7[§6SableFinder§7]§r Failed to save report: " + e.getMessage()));
             }
             if (apply) {
                 SableUtils.invalidateContraptionUuidCache();
-                context.getSource().sendSystemMessage(Component.literal("[SableFinder] Repair applied. Restart server if contraptions were still stuck."));
+                context.getSource().sendSystemMessage(Component.literal("§7[§6SableFinder§7]§r Repair applied. Restart server if contraptions were still stuck."));
             } else {
-                context.getSource().sendSystemMessage(Component.literal("[SableFinder] Dry run only. Use '/sablefinder repair apply' to apply fixes."));
+                context.getSource().sendSystemMessage(Component.literal("§7[§6SableFinder§7]§r Dry run only. Use '/sablefinder repair apply' to apply fixes."));
             }
             return 1;
         } catch (Exception e) {
             SableFinder.LOGGER.error("Sable storage repair failed", e);
-            context.getSource().sendFailure(Component.literal("[SableFinder] Repair failed: " + e.getMessage()));
+            context.getSource().sendFailure(Component.literal("§7[§6SableFinder§7]§r Repair failed: " + e.getMessage()));
             return 0;
         }
     }

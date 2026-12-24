@@ -470,7 +470,7 @@ public class SableUtils {
     /** Builds the extra data for a scanned contraption; lock lives in SimulatedData and must not be null. */
     private static ExtraSableContraptionData extraDataFor(final LevelScan scan, final UUID contraptionUUID) {
         AtomicReference<ExtraSableContraptionData.AeroClaimsData> aeroClaimsData = new AtomicReference<>(new ExtraSableContraptionData.AeroClaimsData(
-                false, false,0,0, new UUID(0L, 0L), ""));;
+                false, false,0,0, "unknown", "unknown"));;
 
         AeroClaimsCompat.getInstance().flatMap(compat -> compat.getClaim(contraptionUUID)).ifPresent((claim) -> {
             var claimOwnerUsername = "unknown";
@@ -478,8 +478,11 @@ public class SableUtils {
             assert SableFinder.getServer() != null;
             GameProfileCache profileCache = SableFinder.getServer().getProfileCache();
             assert profileCache != null;
-            if (profileCache.get(claim.ownerUUID()).isPresent()) {
-                claimOwnerUsername = SableFinder.getServer().getProfileCache().get(claim.ownerUUID()).get().getName();
+
+            if (!Objects.equals(claim.ownerUUID(), "unknown")) {
+                if (profileCache.get(UUID.fromString(claim.ownerUUID())).isPresent()) {
+                    claimOwnerUsername = SableFinder.getServer().getProfileCache().get(UUID.fromString(claim.ownerUUID())).get().getName();
+                }
             }
 
             aeroClaimsData.set(new ExtraSableContraptionData.AeroClaimsData(true, true, claim.blocksMax(), claim.blocksUsed(), claim.ownerUUID(), claimOwnerUsername));

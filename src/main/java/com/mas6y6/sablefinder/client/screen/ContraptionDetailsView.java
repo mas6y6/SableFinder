@@ -286,8 +286,9 @@ final class ContraptionDetailsView {
             ));
 
             if (data.extraData().aeroClaimsData().claimed()) {
-                IdentityCard.addCopiedValue(card, "sablefinder.ui.isactivated",
-                        data.extraData().aeroClaimsData().activated() ? "sablefinder.ui.true" : "sablefinder.ui.false");
+                IdentityCard.addValue(card, "sablefinder.ui.isactivated", Component.translatable(
+                        data.extraData().aeroClaimsData().activated() ? "sablefinder.ui.true" : "sablefinder.ui.false"
+                ));
                 IdentityCard.addCopiedValue(card, "sablefinder.ui.aeroclaims.blocksused",
                         String.valueOf(data.extraData().aeroClaimsData().blocksUsed()));
                 IdentityCard.addCopiedValue(card, "sablefinder.ui.aeroclaims.blocksmax",

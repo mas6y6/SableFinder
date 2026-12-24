@@ -46,7 +46,7 @@ public class AeroClaimsCompat {
         ships.forEach((key, value) -> {
             registeredContraptions.compute(
                     UUID.fromString(key),
-                    (uuid, claim) -> new Claim(saveBooleanWrap(value.active), value.blocksMax, value.blocksUsed, UUID.fromString(value.ownerUuid))
+                    (uuid, claim) -> new Claim(saveBooleanWrap(value.active), safeIntegerWrap(value.blocksMax), safeIntegerWrap(value.blocksUsed), safeStringWrap(value.ownerUuid))
             );
         });
     }
@@ -55,12 +55,28 @@ public class AeroClaimsCompat {
         return Optional.ofNullable(registeredContraptions.get(uuid));
     }
 
+    // Yes the same note as in ExtraSableContraptionData.java
+    // NOTE: For some goddamn reason AeroClaims UUIDs can be null, so I am passing it as a String to prevent any runtime errors.
 
-    public record Claim(boolean isActivated, int blocksMax, int blocksUsed, UUID ownerUUID) { }
+    public record Claim(boolean isActivated, int blocksMax, int blocksUsed, String ownerUUID) { }
 
     private static boolean saveBooleanWrap(Boolean value) {
         if (value == null) {
             return false;
+        }
+        return value;
+    }
+
+    private static int safeIntegerWrap(Integer value) {
+        if (value == null) {
+            return 0;
+        }
+        return value;
+    }
+
+    private static String safeStringWrap(String value) {
+        if (value == null) {
+            return "unknown";
         }
         return value;
     }

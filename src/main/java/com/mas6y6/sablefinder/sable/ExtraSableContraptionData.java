@@ -66,17 +66,19 @@ public class ExtraSableContraptionData {
         }
     }
 
-    public record AeroClaimsData(boolean claimed, boolean activated, int blocksMax, int blocksUsed,  UUID ownerUUID, String username) {
+    // NOTE: For some goddamn reason AeroClaims UUIDs can be null, so I am passing it as a String to prevent any runtime errors.
+
+    public record AeroClaimsData(boolean claimed, boolean activated, int blocksMax, int blocksUsed, String ownerUUID, String username) {
         public static final StreamCodec<ByteBuf, AeroClaimsData> STREAM_CODEC = StreamCodec.of(
                 (buf,packet) -> {
                     buf.writeBoolean(packet.claimed());
                     buf.writeBoolean(packet.activated());
                     ByteBufCodecs.INT.encode(buf, packet.blocksMax());
                     ByteBufCodecs.INT.encode(buf, packet.blocksUsed());
-                    UUIDUtil.STREAM_CODEC.encode(buf, packet.ownerUUID());
+                    ByteBufCodecs.STRING_UTF8.encode(buf, packet.ownerUUID());
                     ByteBufCodecs.STRING_UTF8.encode(buf, packet.username());
                 },
-                (buf) -> new AeroClaimsData(buf.readBoolean(), buf.readBoolean(), ByteBufCodecs.INT.decode(buf), ByteBufCodecs.INT.decode(buf), UUIDUtil.STREAM_CODEC.decode(buf), ByteBufCodecs.STRING_UTF8.decode(buf))
+                (buf) -> new AeroClaimsData(buf.readBoolean(), buf.readBoolean(), ByteBufCodecs.INT.decode(buf), ByteBufCodecs.INT.decode(buf), ByteBufCodecs.STRING_UTF8.decode(buf), ByteBufCodecs.STRING_UTF8.decode(buf))
         );
 
         public AeroClaimsData withClaimed(boolean claimed) {
@@ -95,7 +97,7 @@ public class ExtraSableContraptionData {
             return new AeroClaimsData(claimed, activated, blocksMax, blocksUsed, ownerUUID, username);
         }
 
-        public AeroClaimsData withOwnerUUID(UUID ownerUUID) {
+        public AeroClaimsData withOwnerUUID(String ownerUUID) {
             return new AeroClaimsData(claimed, activated, blocksMax, blocksUsed, ownerUUID, username);
         }
 

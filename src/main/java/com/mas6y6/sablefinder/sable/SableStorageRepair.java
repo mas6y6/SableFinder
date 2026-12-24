@@ -34,10 +34,12 @@ public final class SableStorageRepair {
             int scannedPointers,
             int scannedRecords,
             int loadedSkipped,
+
             int danglingPointers,
             int duplicatePointers,
             int misplacedPointers,
             int unreadableRecords,
+
             int fixed,
             boolean apply,
             List<String> details
@@ -305,14 +307,21 @@ public final class SableStorageRepair {
                 String canonicalSlotKey = slotKey(canonical.pointer());
                 GlobalSavedSubLevelPointer canonicalPointer = canonical.pointer();
 
-                // If UUID has multiple different record slots, report but DO NOT delete slot data automatically.
+                // If UUID has multiple different record slots, keep the canonical one and remove
+                // the others on apply (record + index); report-only when not applying.
                 if (refsBySlot.size() > 1) {
                     duplicatePointers++;
-                    details.add("[" + level.dimension().location() + "] Duplicate RECORD SLOTS for " + uuid + " (manual review; no slots deleted). Keeping pointer " + canonicalPointer);
+                    details.add("[" + level.dimension().location() + "] Duplicate RECORD SLOTS for " + uuid
+                            + (apply ? " (removing non-canonical slots)." : " (manual review; no slots deleted).")
+                            + " Keeping pointer " + canonicalPointer);
                     for (String sk : refsBySlot.keySet()) {
                         if (sk.equals(canonicalSlotKey)) continue;
                         RecordRef other = refsBySlot.get(sk).get(0);
                         details.add("  - other slot: " + other.pointer());
+                        // Only drop the extra index entry. Different chunkPos with the same
+                        // storageIndex/subLevelIndex in one region share a single physical record,
+                        // so clearing the record here would destroy the canonical copy too.
+                        if (apply && removePointerOnly(storage, loadedHoldingChunks, other.pointer().chunkPos(), other.pointer())) fixed++;
                     }
                 }
 
