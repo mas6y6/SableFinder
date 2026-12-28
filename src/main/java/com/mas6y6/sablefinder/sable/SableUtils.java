@@ -158,11 +158,14 @@ public class SableUtils {
      */
     public static @NotNull CompletableFuture<SableContraptionData> getContraptionFresh(
             @NotNull MinecraftServer server, UUID uuid, @Nullable Optional<ServerPlayer> player) {
-        return getAllContraptionsAsync(server, null, player)
-                .thenApply(list -> list.stream()
-                        .filter(contraption -> contraption.uuid().equals(uuid))
-                        .findFirst()
-                        .orElse(null));
+        // Pointer mode walks the holding-chunk index. If the pointer was lost (for example after
+        // a crash that did not flush storage) the contraption will not be found, so fall back to
+        // record mode which reads every storage file independent of the index.
+        return getContraptionAsync(server, uuid, player, ScanMode.POINTER)
+                .thenComposeAsync(found -> found != null
+                        ? CompletableFuture.completedFuture(found)
+                        : getContraptionAsync(server, uuid, player, ScanMode.RECORD),
+                server);
     }
 
     public static @NotNull List<SableContraptionData> getAllContraptions(@NotNull MinecraftServer server, Optional<ServerPlayer> player) {
@@ -863,6 +866,29 @@ public class SableUtils {
                 .orElse(null));
     }
 
+    public static @NotNull CompletableFuture<SableContraptionData> getContraptionAsync(
+            @NotNull MinecraftServer server, UUID uuid, @Nullable Optional<ServerPlayer> player,
+            @NotNull ScanMode mode) {
+        // Serve from a fresh record cache of the requested mode when it contains the UUID, so a
+        // single-contraption ping never triggers a full storage scan. A cache miss falls through.
+        final List<SableContraptionData> cached = freshContraptionCache(mode);
+        if (cached != null) {
+            final SableContraptionData hit = cached.stream()
+                    .filter(contraption -> contraption.uuid().equals(uuid))
+                    .findFirst()
+                    .orElse(null);
+            if (hit != null) {
+                return CompletableFuture.completedFuture(hit);
+            }
+        }
+
+        return getAllContraptionsAsync(server, null, player, null, mode)
+                .thenApply(list -> list.stream()
+                        .filter(contraption -> contraption.uuid().equals(uuid))
+                        .findFirst()
+                        .orElse(null));
+    }
+
     /**
      * Resolves a loaded or held contraption without scanning Sable storage. Teleport only needs
      * the UUID, dimension and pose, so this is dramatically faster than the normal search scan.
@@ -963,9 +989,11 @@ public class SableUtils {
             }
         }
 
-        SableFinder.LOGGER.warn("Unable to load contraption {}: no usable Sable pointer was found in {}",
-                contraption.uuid(), level.dimension().location());
-        return false;
+        // Pointer-based loading failed. The pointer may be broken or missing (for example after
+        // a crash that did not flush the holding-chunk index to disk). Fall back to reading the
+        // stored record directly, reinstating a valid pointer, and loading the contraption along
+        // with its dependencies.
+        return loadContraptionAndDepsFromRecord(server, level, container, holdingChunkMap, contraption.uuid(), player);
     }
 
     /**
@@ -1392,6 +1420,158 @@ public class SableUtils {
             }
         }
         return false;
+    }
+
+    /**
+     * Finds a stored contraption record by UUID by reading every storage file on disk,
+     * independent of the holding-chunk index. This can find contraptions whose pointer
+     * index entry was lost (for example after a crash that did not flush storage).
+     * Returns a valid {@link GlobalSavedSubLevelPointer} for the record, or null if no
+     * record exists on disk.
+     */
+    private static @Nullable GlobalSavedSubLevelPointer findStoredPointerByRecord(
+            @NotNull SubLevelStorage storage, @NotNull UUID uuid, @Nullable Optional<ServerPlayer> player) {
+        final Path folder = storage.getFolder();
+        final File[] storageFiles = folder.toFile().listFiles((dir, name) -> name.endsWith(SubLevelStorageFile.FILE_EXTENSION));
+        if (storageFiles == null) {
+            return null;
+        }
+
+        for (final File storageFile : storageFiles) {
+            final String fileName = storageFile.getName();
+            final String withoutExtension = fileName.substring(0, fileName.length() - SubLevelStorageFile.FILE_EXTENSION.length());
+            final String[] parts = withoutExtension.split("\\.");
+            // r.X.Z.<storageIndex>.slvls
+            if (parts.length != 4) {
+                continue;
+            }
+            final short storageIndex;
+            try {
+                storageIndex = Short.parseShort(parts[3]);
+            } catch (final NumberFormatException e) {
+                continue;
+            }
+
+            try (final SubLevelStorageFile sf = new SubLevelStorageFile(
+                    folder.resolve(fileName),
+                    folder.resolve("r." + parts[1] + "." + parts[2] + "." + storageIndex + ".s"))) {
+                final int capacity = sf.getTotalIndexCapacity();
+                for (int index = 0; index < capacity; index++) {
+                    final CompoundTag tag = sf.read(index);
+                    if (tag == null) {
+                        continue;
+                    }
+                    final SubLevelData data = SubLevelSerializer.fromData(tag);
+                    if (data == null || !uuid.equals(data.uuid())) {
+                        continue;
+                    }
+                    return new GlobalSavedSubLevelPointer(chunkPosOf(data), storageIndex, (short) index);
+                }
+            } catch (final IOException e) {
+                SableFinder.LOGGER.warn("Failed to read sub-level storage file {} while searching for contraption {}", storageFile, uuid, e);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Reinstates a pointer in Sable's holding-chunk index so that {@link SubLevelHoldingChunkMap#snatchAndLoad}
+     * can find and load the stored record. Creates the holding chunk if it is not already in memory or on disk.
+     * Never touches the record data itself - only the index entry is added.
+     *
+     * @return true if a new pointer index entry was added, false if it was already indexed.
+     */
+    private static boolean reinstatePointer(
+            @NotNull SubLevelHoldingChunkMap holdingChunkMap,
+            @NotNull SubLevelStorage storage,
+            @NotNull GlobalSavedSubLevelPointer pointer) {
+        final ChunkPos chunkPos = pointer.chunkPos();
+        final SavedSubLevelPointer local = pointer.local();
+
+        SubLevelHoldingChunk chunk = storage.attemptLoadHoldingChunk(chunkPos);
+        if (chunk == null) {
+            chunk = new SubLevelHoldingChunk(chunkPos);
+        }
+
+        for (final SavedSubLevelPointer p : chunk.getSubLevelPointers()) {
+            if (p.storageIndex() == local.storageIndex() && p.subLevelIndex() == local.subLevelIndex()) {
+                return false; // already indexed
+            }
+        }
+
+        chunk.getSubLevelPointers().add(local);
+        storage.attemptSaveHoldingChunk(chunkPos, chunk);
+        return true;
+    }
+
+    /**
+     * Loads {@code uuid} and all of its dependencies from their stored records on disk.
+     * This is used when the contraption's pointer is broken or missing and Sable cannot
+     * load it through the normal holding-chunk path (for example after a crash that did
+     * not save the holding-chunk index).
+     *
+     * Dependencies are loaded depth-first so that a contraption is only loaded after its
+     * own dependencies are present.
+     *
+     * @return true if the contraption was successfully loaded.
+     */
+    private static boolean loadContraptionAndDepsFromRecord(
+            @NotNull MinecraftServer server,
+            @NotNull ServerLevel level,
+            @NotNull ServerSubLevelContainer container,
+            @NotNull SubLevelHoldingChunkMap holdingChunkMap,
+            @NotNull UUID uuid,
+            @Nullable Optional<ServerPlayer> player) {
+
+        return loadContraptionAndDepsFromRecord(server, level, container, holdingChunkMap,
+                holdingChunkMap.getStorage(), uuid, player, new HashSet<>());
+    }
+
+    private static boolean loadContraptionAndDepsFromRecord(
+            @NotNull MinecraftServer server,
+            @NotNull ServerLevel level,
+            @NotNull ServerSubLevelContainer container,
+            @NotNull SubLevelHoldingChunkMap holdingChunkMap,
+            @NotNull SubLevelStorage storage,
+            @NotNull UUID uuid,
+            @Nullable Optional<ServerPlayer> player,
+            @NotNull Set<UUID> visited) {
+
+        if (!visited.add(uuid)) {
+            return container.getSubLevel(uuid) != null;
+        }
+
+        if (container.getSubLevel(uuid) != null) {
+            return true; // already loaded
+        }
+
+        // Find the stored record on disk and reinstate its pointer in the holding-chunk index.
+        final GlobalSavedSubLevelPointer pointer = findStoredPointerByRecord(storage, uuid, player);
+        if (pointer == null) {
+            SableFinder.LOGGER.warn("No stored record found on disk for contraption {} in {}",
+                    uuid, level.dimension().location());
+            return false;
+        }
+
+        reinstatePointer(holdingChunkMap, storage, pointer);
+
+        // Read the record to get its dependencies, then load them depth-first.
+        final SubLevelData data = storage.attemptLoadSubLevel(pointer.chunkPos(), pointer.local());
+        if (data != null) {
+            for (final UUID dependency : data.dependencies()) {
+                loadContraptionAndDepsFromRecord(server, level, container, holdingChunkMap,
+                        storage, dependency, player, visited);
+            }
+        }
+
+        // Now load this contraption itself.
+        try {
+            holdingChunkMap.snatchAndLoad(pointer, uuid);
+        } catch (RuntimeException e) {
+            SableFinder.LOGGER.warn("Sable failed to load contraption {} from reinstated pointer {}", uuid, pointer, e);
+        }
+
+        return container.getSubLevel(uuid) != null;
     }
 
     private static void compatPreScanInit() {

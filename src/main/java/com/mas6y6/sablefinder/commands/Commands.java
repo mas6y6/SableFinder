@@ -176,7 +176,18 @@ public class Commands {
             return 1;
         }
 
-        SableUtils.getContraptionAsync(server, uuid, Optional.of(player))
+        SableUtils.getContraptionAsync(server, uuid, Optional.of(player), SableUtils.ScanMode.POINTER)
+                .thenComposeAsync(contraption -> {
+                    if (contraption != null) {
+                        return CompletableFuture.completedFuture(contraption);
+                    }
+                    // Pointer mode walks the holding-chunk index. If the pointer was lost (for
+                    // example after a crash that did not flush storage) the contraption will not
+                    // be found, so fall back to record mode which reads every storage file
+                    // independent of the index.
+                    return SableUtils.getContraptionAsync(server, uuid, Optional.of(player),
+                            SableUtils.ScanMode.RECORD);
+                }, server)
                 .whenComplete((contraption, error) -> {
                     if (error != null) {
                         server.execute(() -> {
